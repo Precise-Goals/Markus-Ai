@@ -61,12 +61,7 @@ def setup_cuda_dlls():
 
 setup_cuda_dlls()
 
-# Load environment variables (.env in project root)
-from dotenv import load_dotenv
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
-
-MODELS_DIR = os.path.join(PROJECT_ROOT, "models")
+from config import PROJECT_ROOT, MODELS_DIR
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.environ["HF_HOME"] = MODELS_DIR
 

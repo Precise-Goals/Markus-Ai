@@ -16,8 +16,7 @@ import time
 from typing import AsyncGenerator, Generator, List, Optional
 import httpx
 
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-MODELS_DIR = os.path.join(PROJECT_ROOT, "models")
+from config import PROJECT_ROOT, MODELS_DIR
 QWEN_MODEL_PATH = os.path.join(
     MODELS_DIR, "qwen2.5-1.5b-instruct", "qwen2.5-1.5b-instruct-q4_k_m.gguf"
 )

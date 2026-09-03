@@ -2,6 +2,9 @@
 **Architecture: Local, 100% Offline JARVIS Specification**
 *Created by Sarthak for Sarthak*
 
+> **Copyright (c) 2026 Sarthak. All Rights Reserved.**  
+> *Licensed under the [Sarthak Proprietary & Source-Available License](LICENSE). Unauthorized commercial exploitation, rebranding, plagiarism, or unlicensed redistribution is strictly prohibited.*
+
 ---
 
 ## 1. Identity & Philosophy: Who is Markus?

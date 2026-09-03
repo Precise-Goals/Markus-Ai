@@ -16,8 +16,7 @@ from typing import Any, Dict, List, Optional
 import chromadb
 from chromadb.config import Settings
 
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")
+from config import PROJECT_ROOT, DATA_DIR
 CHROMA_DIR = os.path.join(DATA_DIR, "chroma_db")
 INTERACTION_LOG = os.path.join(DATA_DIR, "interaction_log.jsonl")
 PREFERENCES_FILE = os.path.join(DATA_DIR, "user_preferences.json")
