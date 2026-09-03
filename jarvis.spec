@@ -16,6 +16,7 @@ project_dir = os.path.abspath(SPECPATH)
 
 # Dynamic Datas: Include cached Google Font TTFs and metadata templates
 datas = [
+    (os.path.join(project_dir, "assets"), "assets"),
     (os.path.join(project_dir, "config", "fonts"), os.path.join("config", "fonts")),
     (os.path.join(project_dir, "data"), "data"),
     (os.path.join(project_dir, "basics"), "basics"),
@@ -133,5 +134,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,                  # Optional: add your icon here (e.g., 'assets/markus.ico')
+    icon=os.path.join(project_dir, "assets", "logo.ico"),
 )

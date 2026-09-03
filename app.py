@@ -17,6 +17,7 @@ Framework: PyQt6 (Offline capable, borderless frameless canvas, live backend int
 """
 
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -56,6 +57,7 @@ from PyQt6.QtGui import (
     QPainterPath,
     QPaintEvent,
     QPen,
+    QPixmap,
     QRadialGradient,
 )
 from PyQt6.QtWidgets import (
@@ -84,6 +86,7 @@ FONTS_DIR = os.path.join(CONFIG_DIR, "fonts")
 MODELS_DIR = os.path.join(PROJECT_ROOT, "models")
 DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 MEMORY_DIR = os.path.join(PROJECT_ROOT, "jarvis_memory")
+ASSETS_DIR = os.path.join(PROJECT_ROOT, "assets")
 
 PROFILE_FILE = os.path.join(CONFIG_DIR, "user_profile.json")
 
@@ -92,28 +95,35 @@ os.makedirs(FONTS_DIR, exist_ok=True)
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(MEMORY_DIR, exist_ok=True)
+os.makedirs(ASSETS_DIR, exist_ok=True)
 
-# Required Local Models for Offline JARVIS Pipeline
+# Required Local Models for Offline JARVIS Pipeline (Cryptographically Verified)
 REQUIRED_MODELS = {
     "qwen2.5-1.5b-instruct-q4_k_m.gguf": {
         "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-        "size_mb": 1040,
+        "size_bytes": 1117320736,
+        "size_mb": 1065,
+        "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
         "alt_paths": [
             os.path.join(MODELS_DIR, "qwen2.5-1.5b-instruct-q4_k_m.gguf"),
             os.path.join(MODELS_DIR, "qwen2.5-1.5b-instruct", "qwen2.5-1.5b-instruct-q4_k_m.gguf"),
         ],
     },
     "indicconformer-120m.onnx": {
-        "url": "https://huggingface.co/ai4bharat/indicconformer_stt_en_hybrid_rnnt_large/resolve/main/model.onnx",
-        "size_mb": 490,
+        "url": "https://huggingface.co/meetsync/indic-conformer-onnx-sherpa/resolve/main/model.onnx",
+        "size_bytes": 493030217,
+        "size_mb": 470,
+        "sha256": "de357e31130eeeb20cb73575aa9a90b2394b1182ae16ee225112fbe2e4c4aeee",
         "alt_paths": [
             os.path.join(MODELS_DIR, "indicconformer-120m.onnx"),
             os.path.join(MODELS_DIR, "indic-conformer-onnx-sherpa", "model.onnx"),
         ],
     },
     "tokens.txt": {
-        "url": "https://huggingface.co/ai4bharat/indicconformer_stt_en_hybrid_rnnt_large/resolve/main/tokens.txt",
+        "url": "https://huggingface.co/meetsync/indic-conformer-onnx-sherpa/resolve/main/tokens.txt",
+        "size_bytes": 73238,
         "size_mb": 1,
+        "sha256": "743aeb755c4489bc734a6705578552b072ffb45055aeeb5db19ae7761a424882",
         "alt_paths": [
             os.path.join(MODELS_DIR, "tokens.txt"),
             os.path.join(MODELS_DIR, "indic-conformer-onnx-sherpa", "tokens.txt"),
@@ -184,6 +194,7 @@ class WindowCaptionButton(QPushButton):
         self.is_dark_mode = is_dark_mode
         self.setFixedSize(46, 32)
         self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setStyleSheet("border: none; margin: 0; padding: 0;")
         self._hovered = False
         self._pressed = False
@@ -478,59 +489,174 @@ class RadialSpectrumWidget(QWidget):
 
 
 # ------------------------------------------------------------------------------
-# MODEL ASSET DOWNLOAD WORKER (NON-BLOCKING QTHREAD)
+# RESUMABLE MODEL ASSET DOWNLOAD WORKER (WITH PAUSE & RESUME CONTROLS)
 # ------------------------------------------------------------------------------
 class AssetDownloadWorker(QThread):
     progress = pyqtSignal(int, str)
     finished = pyqtSignal()
     failed = pyqtSignal(str)
+    paused = pyqtSignal()
+    resumed = pyqtSignal()
 
     def __init__(self, missing_files: List[str]):
         super().__init__()
         self.missing_files = missing_files
+        self._is_paused = False
+        self._pause_cond = threading.Condition()
+        self._is_cancelled = False
+
+    def pause(self):
+        with self._pause_cond:
+            self._is_paused = True
+            self.paused.emit()
+
+    def resume(self):
+        with self._pause_cond:
+            self._is_paused = False
+            self._pause_cond.notify_all()
+            self.resumed.emit()
+
+    def cancel(self):
+        with self._pause_cond:
+            self._is_cancelled = True
+            self._is_paused = False
+            self._pause_cond.notify_all()
 
     def run(self):
+        # Load Hugging Face access token to eliminate 401 Unauthorized
+        hf_token = os.getenv("HF_TOKEN")
         total_items = len(self.missing_files)
+
         for index, filename in enumerate(self.missing_files):
+            if self._is_cancelled:
+                self.failed.emit("Download paused and cancelled by user.")
+                return
+
             spec = REQUIRED_MODELS.get(filename)
             if not spec:
                 continue
 
             target_path = os.path.join(MODELS_DIR, filename)
+            part_path = target_path + ".part"
             url = spec["url"]
+
+            # Check existing partial bytes for resuming
+            downloaded_bytes = 0
+            if os.path.exists(part_path):
+                downloaded_bytes = os.path.getsize(part_path)
+
+            total_file_bytes = spec["size_bytes"]
+
+            headers = {
+                "User-Agent": "Markus-Client/2.0",
+            }
+            if hf_token:
+                headers["Authorization"] = f"Bearer {hf_token}"
+
+            mode = "wb"
+            if 0 < downloaded_bytes < total_file_bytes:
+                headers["Range"] = f"bytes={downloaded_bytes}-"
+                mode = "ab"
+            else:
+                downloaded_bytes = 0
+                mode = "wb"
+
             self.progress.emit(
                 int((index / total_items) * 100),
-                f"Acquiring {filename} ({spec['size_mb']} MB)...",
+                f"Connecting to {filename} ({spec['size_mb']} MB)...",
             )
 
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "Markus-Client/2.0"})
-                with urllib.request.urlopen(req, timeout=30.0) as response, open(
-                    target_path, "wb"
-                ) as out_file:
-                    total_bytes = int(response.headers.get("content-length", 0))
-                    downloaded = 0
-                    chunk_size = 1024 * 512
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=30.0) as response:
+                    status = getattr(response, "status", 200)
 
-                    while True:
-                        chunk = response.read(chunk_size)
-                        if not chunk:
-                            break
-                        out_file.write(chunk)
-                        downloaded += len(chunk)
-                        if total_bytes > 0:
-                            file_pct = downloaded / total_bytes
+                    # If server returns 200 instead of 206, it restarted the stream
+                    if status == 200 and mode == "ab":
+                        downloaded_bytes = 0
+                        mode = "wb"
+
+                    content_length = response.headers.get("content-length")
+                    if content_length:
+                        if status == 206:
+                            total_expected = downloaded_bytes + int(content_length)
+                        else:
+                            total_expected = int(content_length)
+                    else:
+                        total_expected = total_file_bytes
+
+                    with open(part_path, mode) as out_file:
+                        chunk_size = 1024 * 512
+
+                        while True:
+                            # 1. Handle pause / cancellation condition
+                            with self._pause_cond:
+                                while self._is_paused and not self._is_cancelled:
+                                    self._pause_cond.wait(timeout=0.2)
+
+                            if self._is_cancelled:
+                                self.failed.emit("Download paused. Partial progress saved.")
+                                return
+
+                            chunk = response.read(chunk_size)
+                            if not chunk:
+                                break
+
+                            out_file.write(chunk)
+                            downloaded_bytes += len(chunk)
+
+                            file_pct = downloaded_bytes / total_expected if total_expected > 0 else 0
                             overall_pct = int(((index + file_pct) / total_items) * 100)
                             self.progress.emit(
                                 overall_pct,
-                                f"Acquiring {filename} ({int(downloaded / (1024*1024))} / {int(total_bytes / (1024*1024))} MB)...",
+                                f"Acquiring {filename} ({int(downloaded_bytes / (1024*1024))} / {int(total_expected / (1024*1024))} MB)...",
                             )
 
+                # 2. Cryptographic SHA-256 Verification of Completed Part
+                self.progress.emit(
+                    int(((index + 1) / total_items) * 100),
+                    f"Verifying SHA-256 integrity for {filename}...",
+                )
+                hasher = hashlib.sha256()
+                with open(part_path, "rb") as verify_f:
+                    while chunk := verify_f.read(4 * 1024 * 1024):
+                        hasher.update(chunk)
+
+                computed_sha = hasher.hexdigest().lower()
+                expected_sha = spec["sha256"].lower()
+
+                if computed_sha != expected_sha:
+                    try:
+                        os.remove(part_path)
+                    except Exception:
+                        pass
+                    self.failed.emit(
+                        f"Security Alert: SHA-256 checksum mismatch for {filename}!\n"
+                        f"Expected: {expected_sha}\nGot: {computed_sha}\nCorrupted file deleted."
+                    )
+                    return
+
+                # Atomic rename after 100% SHA-256 match
+                if os.path.exists(target_path):
+                    try:
+                        os.remove(target_path)
+                    except Exception:
+                        pass
+                os.rename(part_path, target_path)
+
             except Exception as e:
-                self.failed.emit(f"Asset initialization error: {e}")
+                err_str = str(e)
+                if "401" in err_str:
+                    err_msg = (
+                        f"Authentication Error (401 Unauthorized) downloading {filename}.\n"
+                        f"Please ensure HF_TOKEN in .env is valid or check network access."
+                    )
+                else:
+                    err_msg = f"Download error on {filename}: {e}"
+                self.failed.emit(err_msg)
                 return
 
-        self.progress.emit(100, "All neural assets verified and online.")
+        self.progress.emit(100, "All neural assets cryptographically verified and online.")
         time.sleep(0.5)
         self.finished.emit()
 
@@ -628,6 +754,16 @@ class AgentRuntimeWorker(QThread):
             except Exception:
                 pass
 
+    def wake_from_standby(self):
+        """Wakes STT audio processing and transitions pipeline out of standby."""
+        if self.core and hasattr(self.core, "ear") and self.core.ear:
+            try:
+                if hasattr(self.core.ear, "_stt"):
+                    self.core.ear._stt.on_keyboard_interaction()
+                self.state_changed.emit(VisualizerState.LISTENING)
+            except Exception:
+                pass
+
 
 # ------------------------------------------------------------------------------
 # WINDOW HEADER WITH FLUSH NATIVE CONTROLS
@@ -654,8 +790,18 @@ class WindowHeader(QFrame):
         layout.setContentsMargins(18, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Left Branding: ◉ Markus.
-        self.logo_label = QLabel("◉ Markus.")
+        # Left Branding: Logo + Markus.
+        logo_png = os.path.join(PROJECT_ROOT, "assets", "logo.png")
+        if os.path.exists(logo_png):
+            self.logo_icon = QLabel()
+            pix = QPixmap(logo_png).scaled(
+                18, 18, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+            self.logo_icon.setPixmap(pix)
+            self.logo_icon.setStyleSheet("background: transparent; border: none; margin-right: 6px;")
+            layout.addWidget(self.logo_icon)
+
+        self.logo_label = QLabel("Markus.")
         self.logo_label.setStyleSheet("font-size: 14px; font-weight: 600; letter-spacing: -0.2px;")
         layout.addWidget(self.logo_label)
 
@@ -751,6 +897,7 @@ class OnboardingView(QWidget):
 
         self.confirm_btn = QPushButton("Authenticate")
         self.confirm_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.confirm_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.confirm_btn.setFixedSize(160, 42)
         self.confirm_btn.clicked.connect(self._on_submit)
         layout.addWidget(self.confirm_btn, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -846,11 +993,27 @@ class AssetVerificationView(QWidget):
 
         layout.addSpacing(36)
 
-        self.download_btn = QPushButton("Initialize All Core Systems")
-        self.download_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.download_btn.setFixedSize(260, 46)
-        self.download_btn.clicked.connect(self._start_download)
-        layout.addWidget(self.download_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        # Action Buttons Container (Download / Pause / Resume / Cancel)
+        self.btn_layout = QHBoxLayout()
+        self.btn_layout.setSpacing(12)
+        self.btn_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.action_btn = QPushButton("Initialize All Core Systems")
+        self.action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.action_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.action_btn.setFixedSize(240, 44)
+        self.action_btn.clicked.connect(self._on_action_clicked)
+        self.btn_layout.addWidget(self.action_btn)
+
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.cancel_btn.setFixedSize(100, 44)
+        self.cancel_btn.clicked.connect(self._on_cancel_clicked)
+        self.cancel_btn.hide()
+        self.btn_layout.addWidget(self.cancel_btn)
+
+        layout.addLayout(self.btn_layout)
 
         layout.addSpacing(30)
 
@@ -867,6 +1030,10 @@ class AssetVerificationView(QWidget):
         self.progress_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.progress_label)
 
+        self.worker: Optional[AssetDownloadWorker] = None
+        self.is_downloading = False
+        self.is_paused = False
+
         self.set_theme(self.is_dark_mode)
 
     def set_theme(self, is_dark_mode: bool):
@@ -875,8 +1042,10 @@ class AssetVerificationView(QWidget):
         muted_color = "#86868B" if self.is_dark_mode else "#6E6E73"
         btn_bg = "#F5F5F7" if self.is_dark_mode else "#1D1D1F"
         btn_fg = "#000000" if self.is_dark_mode else "#FFFFFF"
+        cancel_bg = "#2C2C2E" if self.is_dark_mode else "#E5E5EA"
+        cancel_fg = "#F5F5F7" if self.is_dark_mode else "#1D1D1F"
         bar_bg = "#1D1D1F" if self.is_dark_mode else "#E5E5EA"
-        bar_chunk = "#F5F5F7" if self.is_dark_mode else "#1D1D1F"
+        bar_chunk = "#00F5D4" if self.is_dark_mode else "#00A896"
 
         self.tag_label.setStyleSheet(
             f"font-family: '{self.font_family}'; font-size: 11px; font-weight: 600; color: {muted_color}; letter-spacing: 4px;"
@@ -887,7 +1056,7 @@ class AssetVerificationView(QWidget):
         self.desc_label.setStyleSheet(
             f"font-family: '{self.font_family}'; font-size: 13px; color: {muted_color};"
         )
-        self.download_btn.setStyleSheet(
+        self.action_btn.setStyleSheet(
             f"""
             QPushButton {{
                 font-family: '{self.font_family}';
@@ -896,10 +1065,26 @@ class AssetVerificationView(QWidget):
                 color: {btn_fg};
                 background-color: {btn_bg};
                 border: none;
-                border-radius: 23px;
+                border-radius: 22px;
             }}
             QPushButton:hover {{
                 background-color: {'#FFFFFF' if self.is_dark_mode else '#000000'};
+            }}
+        """
+        )
+        self.cancel_btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                font-family: '{self.font_family}';
+                font-size: 13px;
+                font-weight: 500;
+                color: {cancel_fg};
+                background-color: {cancel_bg};
+                border: none;
+                border-radius: 22px;
+            }}
+            QPushButton:hover {{
+                background-color: {'#3A3A3C' if self.is_dark_mode else '#D1D1D6'};
             }}
         """
         )
@@ -918,25 +1103,64 @@ class AssetVerificationView(QWidget):
             f"font-family: '{self.font_family}'; font-size: 11px; color: {muted_color};"
         )
 
-    def _start_download(self):
-        self.download_btn.setEnabled(False)
-        self.worker = AssetDownloadWorker(self.missing_files)
-        self.worker.progress.connect(self._on_progress)
-        self.worker.finished.connect(self._on_finished)
-        self.worker.failed.connect(self._on_failed)
-        self.worker.start()
+    def _on_action_clicked(self):
+        if not self.is_downloading:
+            # Start fresh or resume existing
+            self.is_downloading = True
+            self.is_paused = False
+            self.action_btn.setText("Pause Download ❚❚")
+            self.cancel_btn.show()
+
+            self.worker = AssetDownloadWorker(self.missing_files)
+            self.worker.progress.connect(self._on_progress)
+            self.worker.finished.connect(self._on_finished)
+            self.worker.failed.connect(self._on_failed)
+            self.worker.start()
+
+        elif not self.is_paused:
+            # Currently downloading -> Pause
+            if self.worker:
+                self.worker.pause()
+            self.is_paused = True
+            self.action_btn.setText("Resume Download ▶")
+            self.progress_label.setText("Download paused. Partial progress saved. Click Resume to continue.")
+
+        else:
+            # Currently paused -> Resume
+            if self.worker:
+                self.worker.resume()
+            self.is_paused = False
+            self.action_btn.setText("Pause Download ❚❚")
+            self.progress_label.setText("Resuming download stream...")
+
+    def _on_cancel_clicked(self):
+        if self.worker:
+            self.worker.cancel()
+        self.is_downloading = False
+        self.is_paused = False
+        self.action_btn.setText("Resume Download ▶")
+        self.cancel_btn.hide()
+        self.progress_label.setText("Download stopped. You can resume at any time.")
 
     def _on_progress(self, pct: int, status_text: str):
         self.progress_bar.setValue(pct)
         self.progress_label.setText(f"{status_text} ({pct}%)")
 
     def _on_finished(self):
-        self.progress_label.setText("Systems operational.")
+        self.is_downloading = False
+        self.is_paused = False
+        self.action_btn.setText("Completed ✓")
+        self.action_btn.setEnabled(False)
+        self.cancel_btn.hide()
+        self.progress_label.setText("All neural assets verified and online.")
         self.assets_ready.emit()
 
     def _on_failed(self, err_msg: str):
+        self.is_downloading = False
+        self.is_paused = False
+        self.action_btn.setText("Retry Download")
+        self.cancel_btn.hide()
         self.progress_label.setText(err_msg)
-        self.download_btn.setEnabled(True)
 
 
 # ------------------------------------------------------------------------------
@@ -1030,6 +1254,11 @@ class IdleSlateView(QWidget):
         self.subtitle_label.setText("How can I assist you today?")
         self.visualizer.set_state(VisualizerState.LISTENING)
 
+    def wake_from_standby(self):
+        """Transitions UI visually out of standby to active listening."""
+        self.visualizer.set_state(VisualizerState.LISTENING)
+        self.subtitle_label.setText("How can I assist you today?")
+
     def set_username(self, name: str):
         self.username = name
         self.greeting_label.setText(f"Welcome back, {self.username}")
@@ -1077,6 +1306,11 @@ class MarkusApp(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         self.resize(1020, 680)
         self._center_on_screen()
+
+        # Application Window Icon
+        logo_png = os.path.join(PROJECT_ROOT, "assets", "logo.png")
+        if os.path.exists(logo_png):
+            self.setWindowIcon(QIcon(logo_png))
 
         self._drag_pos = QPoint()
 
@@ -1175,12 +1409,12 @@ class MarkusApp(QWidget):
     def _check_missing_models(self) -> List[str]:
         missing = []
         for filename, spec in REQUIRED_MODELS.items():
-            exists = False
+            valid = False
             for path in spec["alt_paths"]:
-                if os.path.exists(path) and os.path.getsize(path) > 1000:
-                    exists = True
+                if os.path.exists(path) and os.path.getsize(path) == spec["size_bytes"]:
+                    valid = True
                     break
-            if not exists:
+            if not valid:
                 missing.append(filename)
         return missing
 
@@ -1216,6 +1450,28 @@ class MarkusApp(QWidget):
     def _on_core_ready(self):
         if hasattr(self, "idle_view") and self.idle_view:
             self.idle_view.set_core_online(True)
+
+    def keyPressEvent(self, event: QKeyEvent):
+        if event.key() == Qt.Key.Key_Space:
+            # Check if user is typing in a text field (e.g. Onboarding name)
+            focused = QApplication.focusWidget()
+            if isinstance(focused, QLineEdit):
+                super().keyPressEvent(event)
+                return
+
+            # Explicitly consume Space event so it NEVER activates buttons or toggles maximize/window
+            event.accept()
+            self._wake_from_standby()
+            return
+
+        super().keyPressEvent(event)
+
+    def _wake_from_standby(self):
+        """Awakens Markus from STANDBY into active LISTENING mode."""
+        if hasattr(self, "idle_view") and self.idle_view:
+            self.idle_view.wake_from_standby()
+        if hasattr(self, "agent_worker") and self.agent_worker:
+            self.agent_worker.wake_from_standby()
 
     def closeEvent(self, event: QCloseEvent):
         """Clean shutdown of background agent threads on app exit."""
