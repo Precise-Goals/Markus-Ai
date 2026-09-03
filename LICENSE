@@ -1,0 +1,81 @@
+================================================================================
+SARTHAK PROPRIETARY & SOURCE-AVAILABLE LICENSE (PROJECT MARKUS)
+Copyright (c) 2026 Sarthak. All Rights Reserved.
+================================================================================
+
+IMPORTANT — READ CAREFULLY:
+This license governs the use, inspection, and compilation of the software known as
+"Project Markus" (including all associated source code, documentation, architectural
+blueprints, configuration templates, audio/speech pipelines, and datasets), created
+and solely owned by Sarthak ("Author" and "Copyright Holder").
+
+By accessing, cloning, downloading, viewing, or running any portion of this repository,
+you ("Licensee") unconditionally agree to be bound by the terms and conditions of this
+License. If you do not agree, you are prohibited from accessing or using this software.
+
+--------------------------------------------------------------------------------
+1. EXCLUSIVE AUTHORSHIP & OWNERSHIP
+--------------------------------------------------------------------------------
+All title, intellectual property rights, copyrights, moral rights, patents, trade
+secrets, and architectural concepts embodied within Project Markus belong exclusively
+to Sarthak. No transfer of ownership, title, or assignment of intellectual property is
+granted under this License.
+
+--------------------------------------------------------------------------------
+2. PERMITTED PERSONAL & EDUCATIONAL USE
+--------------------------------------------------------------------------------
+Subject to strict adherence to Section 3, the Author hereby grants Licensee a limited,
+non-exclusive, revocable, non-transferable, non-sublicensable license to:
+  (a) Clone, download, and view the source code solely on personal local hardware;
+  (b) Compile and run the software strictly for non-commercial, educational,
+      academic study, and personal evaluation purposes;
+  (c) Submit pull requests or feedback directly to Sarthak's official repository.
+
+--------------------------------------------------------------------------------
+3. STRICT RESTRICTIONS & PROHIBITIONS
+--------------------------------------------------------------------------------
+Under NO circumstances may Licensee:
+  (a) COMMERCIAL USE: Sell, lease, rent, license, sublicense, host as a Software-as-
+      a-Service (SaaS), cloud service, paid API, or utilize in any commercial enterprise,
+      revenue-generating business, or corporate workflow without a prior, separate,
+      formally executed commercial licensing agreement signed by Sarthak;
+  (b) REBRANDING & PLAGIARISM: Remove, alter, obscure, or modify any copyright notice,
+      author credits, watermarks, or identity tokens referencing "Sarthak" or "Markus".
+      Claiming authorship, original creation, or co-authorship of this work is strictly
+      prohibited and constitutes fraudulent copyright infringement;
+  (c) REDISTRIBUTION: Publish, host mirror repositories, or distribute binary or source
+      copies of this codebase on public or private networks under another name, organization,
+      or entity without retaining this full, unedited LICENSE file and prominent, direct
+      hyperlinks back to Sarthak's official GitHub repository;
+  (d) MODEL TRAINING & SCRAPING: Use this codebase, architecture, or its included
+      knowledge base/memory datasets to train, fine-tune, or benchmark commercial AI
+      models or commercial AI agent frameworks without explicit written permission.
+
+--------------------------------------------------------------------------------
+4. ENFORCEMENT, TERMINATION & DMCA REMEDIES
+--------------------------------------------------------------------------------
+Any breach of the terms of this License automatically and immediately terminates all
+permissions granted herein without notice. Upon termination, Licensee must immediately
+destroy all copies (digital or printed) of the software.
+
+The Author reserves the right to pursue full legal remedies, including but not limited
+to statutory damages under the Digital Millennium Copyright Act (DMCA), copyright
+infringement litigation, injunctive relief, and recovery of legal fees against any
+individual or corporate entity that violates these provisions.
+
+--------------------------------------------------------------------------------
+5. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
+--------------------------------------------------------------------------------
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDER "AS IS" AND ANY EXPRESS OR IMPLIED
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT ARE DISCLAIMED. IN NO EVENT
+SHALL SARTHAK BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+================================================================================
+For licensing inquiries, enterprise partnerships, or commercial authorization,
+contact Sarthak via the official GitHub repository.
+================================================================================

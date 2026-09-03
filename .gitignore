@@ -1,0 +1,79 @@
+# ==============================================================================
+# Markus Project .gitignore
+# ==============================================================================
+
+# Environment variables & secrets
+.env
+.env.local
+.env.*.local
+*.env
+
+# Local AI Models directory (heavy weights, snapshots, checkpoints)
+/models/
+models/
+*.bin
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.ckpt
+
+# Python cache & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environments
+.venv/
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Audio outputs & temporary recordings
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.aac
+*.ogg
+test_*.mp3
+test_*.wav
+
+# IDEs, Editors & OS Files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs & profiling
+*.log
+logs/
+.system_generated/
+.cache/
+
+# Local Vector DB & Personal Interaction Logs
+data/chroma_db/
+data/interaction_log.jsonl

@@ -1,0 +1,81 @@
+"""
+Markus Master Configuration File
+================================
+Edit this file to adjust Microphone Sensitivity, Sound Clearance,
+and Voice (TTS) Pitch, Speed, Volume, and Voice Actor.
+
+All settings here apply globally across the entire Markus pipeline.
+You can also override any value using your .env file.
+"""
+
+import os
+from dotenv import load_dotenv
+
+# Load environment variables from .env if present
+load_dotenv()
+
+# ==============================================================================
+# 1. VOICE (TTS) SETTINGS
+# ==============================================================================
+# Available Voice Presets:
+#   - "brian_multilingual" : Microsoft's newest natural, expressive human multilingual voice (Default)
+#   - "guy_conversational" : Warm, friendly American male assistant
+#   - "prabhat_indian"     : Natural Indian English / Hinglish male
+#   - "neerja_expressive"  : Expressive Indian female
+#   - "hi_male"            : Pure Hindi Madhur Neural (Devanagari)
+#   - "hi_female"          : Pure Hindi Swara Neural (Devanagari)
+DEFAULT_VOICE = os.getenv("TTS_VOICE", "brian_multilingual")
+
+# Speech Rate / Speed:
+#   - "+0%"  : Natural 1.0x human speaking rhythm (Recommended)
+#   - "+10%" : Slightly faster, crisp conversational pace
+#   - "-10%" : Slower, deliberate pacing
+TTS_RATE = os.getenv("TTS_RATE", "+0%")
+
+# Voice Pitch:
+#   - "+0Hz" : Natural pitch contour (Recommended)
+#   - "+5Hz" : Slightly higher, brighter pitch
+#   - "-5Hz" : Deeper, warmer pitch
+TTS_PITCH = os.getenv("TTS_PITCH", "+0Hz")
+
+# Audio Output Volume:
+#   - "+0%"  : Default balanced volume
+#   - "+15%" : Moderate volume boost
+#   - "+30%" : High volume boost
+TTS_VOLUME = os.getenv("TTS_VOLUME", "+0%")
+
+
+# ==============================================================================
+# 2. MICROPHONE & SOUND CLEARANCE SETTINGS
+# ==============================================================================
+# 1. Acoustic Noise Gate (RMS_ENERGY_THRESHOLD):
+#    Discards constant background sound (PC fan hum, AC rumble, mic hiss).
+#    - Quiet room / headset mic: 0.006
+#    - Normal room / laptop mic : 0.012 (Calibrated)
+#    - Noisy room / high-gain mic: 0.015 - 0.022
+MIC_RMS_THRESHOLD = float(os.getenv("MIC_RMS_THRESHOLD", "0.012"))
+
+# 2. Silero VAD Neural Human Voice Confidence (SPEECH_START_THRESHOLD):
+#    Neural network (0.0 to 1.0) that detects human vocal cord patterns.
+#    Strictly filters out non-human noises: keyboard clicks, coughing, door thumps, chair creaks.
+#    - High clearance (human voice only): 0.58 (Calibrated)
+#    - More sensitive onset: 0.48 - 0.52
+VAD_SPEECH_START = float(os.getenv("VAD_SPEECH_START", "0.58"))
+
+# 3. Voice Continuity Hysteresis (SPEECH_CONT_THRESHOLD):
+#    Confidence needed to keep recording active during soft vowels or quiet consonants.
+#    Prevents room hiss or typing from keeping speech open.
+VAD_SPEECH_CONT = float(os.getenv("VAD_SPEECH_CONT", "0.42"))
+
+# 4. Conversational Turn Pause (POST_SPEECH_PAUSE_SEC):
+#    How long you must pause (in seconds) before Markus concludes your turn and transcribes.
+#    - Snappy: 0.60s | Comfortable: 0.70s (Calibrated) | Relaxed: 0.85s
+TURN_PAUSE_SEC = float(os.getenv("TURN_PAUSE_SEC", "0.70"))
+
+# 5. Deep Listening Pause ("Listen carefully" mode):
+#    Extended pause tolerance (seconds) allowing long multi-sentence explanations without cutoffs.
+DEEP_LISTEN_PAUSE_SEC = 1.60
+
+# 6. Pre-Roll Buffer:
+#    Buffers ~320ms before voice onset so the very first consonant is never clipped.
+PRE_ROLL_CHUNKS = 10
