@@ -1,0 +1,217 @@
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from Core import downloads
+from Core.downloads import DownloadError, fetch
+from tests import DATA
+
+BODY = bytes(range(256)) * 1200
+
+
+class Server(BaseHTTPRequestHandler):
+    """Serves BODY. plan says how the next requests go wrong, in words or as extra headers;
+    ranges is what was asked for."""
+
+    plan, ranges = [], []
+    body = BODY
+
+    def do_GET(self):
+        start = int((self.headers["Range"] or "bytes=0-")[6:-1])
+        self.ranges.append(start)
+        how = self.plan.pop(0) if self.plan else "well"
+        if "gzip" in self.headers["Accept-Encoding"]:  # as real servers do for text
+            how = {"Content-Encoding": "gzip"}
+        if isinstance(how, int):
+            return self.send_error(how)
+        if start and how != "no range":
+            if start >= len(self.body):
+                return self.send_error(416)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{len(self.body) - 1}/{len(self.body)}")
+        else:
+            start = 0
+            self.send_response(200)
+        body = self.body[start:]
+        if how != "no length":
+            self.send_header("Content-Length", str(len(body)))
+        for header in how.items() if isinstance(how, dict) else ():
+            self.send_header(*header)
+        self.end_headers()
+        self.wfile.write(body[:100_000] if how == "cut" else body)
+
+    def log_message(self, *args):
+        pass
+
+
+class DownloadsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}/file"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        Server.plan, Server.ranges, Server.body = [], [], BODY
+        self.folder = Path(tempfile.mkdtemp(dir=DATA))
+        self.dest = self.folder / "new" / "model.gguf"
+        self.part = self.folder / "new" / "model.gguf.part"
+        wait = downloads._wait
+        patcher = patch.object(downloads, "_wait", lambda seconds, cancelled: wait(min(seconds, 0.02), cancelled))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def leave_part(self, data):
+        self.part.parent.mkdir(exist_ok=True)
+        self.part.write_bytes(data)
+
+    def assert_only_the_file(self):
+        self.assertEqual(self.dest.read_bytes(), BODY)
+        self.assertEqual([f.name for f in self.dest.parent.iterdir()], ["model.gguf"])
+
+
+class FetchTest(DownloadsTest):
+    def test_a_download_with_progress(self):
+        seen = []
+        fetch(self.url, self.dest, on_progress=lambda *args: seen.append(args))
+        self.assert_only_the_file()
+        self.assertEqual(seen[-1], (len(BODY), len(BODY)))
+        self.assertLess(len(seen), 10)
+
+    def test_a_cut_connection_continues(self):
+        Server.plan = ["cut", 503, "cut", "cut"]
+        fetch(self.url, self.dest, len(BODY))
+        self.assert_only_the_file()
+        self.assertEqual(Server.ranges, [0, 100_000, 100_000, 200_000, 300_000])
+
+    def test_continues_after_a_restart(self):
+        self.leave_part(BODY[:5000])
+        fetch(self.url, self.dest, len(BODY))
+        self.assert_only_the_file()
+        self.assertEqual(Server.ranges, [5000])
+
+    def test_starts_again_when_the_server_ignores_range(self):
+        self.leave_part(BODY[:5000])
+        Server.plan = ["no range"]
+        fetch(self.url, self.dest, len(BODY))
+        self.assert_only_the_file()
+
+    def test_starts_again_when_the_part_is_too_long(self):
+        for size in (len(BODY), 0):  # 0: the server has to say that it is too long
+            with self.subTest(size=size):
+                self.dest.unlink(missing_ok=True)
+                self.leave_part(BODY + b"more")
+                fetch(self.url, self.dest, size)
+                self.assert_only_the_file()
+
+    def test_a_complete_part_needs_no_internet(self):
+        self.leave_part(BODY)
+        fetch("http://127.0.0.1:9/file", self.dest, len(BODY))
+        self.assert_only_the_file()
+
+    def test_a_file_that_is_there_is_kept(self):
+        fetch(self.url, self.dest)
+        fetch(self.url, self.dest)
+        self.assertEqual(Server.ranges, [0])
+
+    def test_a_short_outage_is_survived(self):
+        Server.plan = [408, 429, 503, 503, 503]
+        fetch(self.url, self.dest)
+        self.assert_only_the_file()
+
+    def test_gives_up_after_six_tries_and_keeps_the_part(self):
+        Server.plan = ["cut"] + [500] * 5
+        with self.assertRaisesRegex(DownloadError, "127.0.0.1 refused the download .error 500"):
+            fetch(self.url, self.dest)
+        self.assertEqual((len(Server.ranges), self.part.stat().st_size), (6, 100_000))
+        self.assertFalse(self.dest.exists())
+
+    def test_a_missing_file_is_not_tried_again(self):
+        Server.plan = [404]
+        with self.assertRaisesRegex(DownloadError, "no longer has this file. Update Markus"):
+            fetch(self.url, self.dest)
+        self.assertEqual(Server.ranges, [0])
+
+    def test_no_internet_or_no_answer(self):
+        for error, reason in ((downloads.httpx.ConnectError(""), "cannot reach 127.0.0.1. Check your internet"),
+                              (downloads.httpx.ReadTimeout(""), "connection to 127.0.0.1 was lost. Check your")):
+            with self.subTest(reason), patch.object(downloads.httpx.Client, "stream", side_effect=error) as stream:
+                with self.assertRaisesRegex(DownloadError, reason):
+                    fetch(self.url, self.dest)
+                self.assertEqual(stream.call_count, 6)
+
+    def test_answers_that_cannot_be_the_file_are_refused(self):
+        self.leave_part(BODY[:5000])
+        for how in ("no length", {"Content-Type": "text/html; charset=utf-8"}, {"Content-Encoding": "gzip"}):
+            for size in (0, len(BODY)):
+                with self.subTest(how, size=size):
+                    Server.plan = [how]
+                    with self.assertRaisesRegex(DownloadError, "sign-in page"):
+                        fetch(self.url, self.dest, size)
+                    self.assertEqual(self.part.read_bytes(), BODY[:5000])
+
+    def test_a_sign_in_page_does_not_replace_the_part(self):
+        self.leave_part(BODY[:5000])
+        Server.plan = ["no range"]
+        Server.body = b"Please sign in"
+        with self.assertRaisesRegex(DownloadError, "sign-in page"):
+            fetch(self.url, self.dest, len(BODY))
+        self.assertEqual(self.part.read_bytes(), BODY[:5000])
+
+    def test_a_proxy_that_cannot_be_used(self):
+        self.addCleanup(downloads._client.cache_clear)
+        for proxy in ("socks5://127.0.0.1:9", "ftp://127.0.0.1:9", "http://127.0.0.1:port"):
+            downloads._client.cache_clear()
+            with self.subTest(proxy), patch.dict(downloads.os.environ, {"ALL_PROXY": proxy}):
+                with self.assertRaisesRegex(DownloadError, "cannot use the proxy .* starts with http://"):
+                    fetch(self.url, self.dest)
+
+    def test_stop_does_not_wait_long_for_a_stalled_connection(self):
+        timeout = downloads._client().timeout
+        self.assertLessEqual(max(timeout.connect, timeout.read), 5)
+
+    def test_waiting_shows_what_the_other_program_has(self):
+        self.leave_part(BODY[:5000])
+        seen, stop = set(), iter([False] * 6)
+        with self.assertRaisesRegex(DownloadError, "Download stopped"), downloads._alone(self.dest, None):
+            fetch(self.url, self.dest, len(BODY), on_progress=lambda *args: seen.add(args),
+                  cancelled=lambda: next(stop, True))
+        self.assertEqual((seen, Server.ranges), ({(5000, len(BODY))}, []))
+
+    def test_cancel_keeps_the_part(self):
+        with self.assertRaisesRegex(DownloadError, "Download stopped"):
+            fetch(self.url, self.dest, cancelled=lambda: self.part.exists())
+        self.assertTrue(self.part.exists())
+        self.assertFalse(self.dest.exists())
+
+    def test_a_folder_that_cannot_be_changed(self):
+        self.leave_part(b"")
+        with patch.object(downloads.os, "replace", side_effect=PermissionError(13, "Access is denied")):
+            with self.assertRaisesRegex(DownloadError, "cannot write to .*Access is denied.*try again"):
+                fetch(self.url, self.dest)
+        self.assertEqual(self.part.read_bytes(), BODY)  # the next try only has to move it
+
+    def test_two_programs_share_one_download(self):
+        errors = []
+
+        def run():
+            try:
+                fetch(self.url, self.dest, len(BODY))
+            except Exception as e:
+                errors.append(e)
+
+        threads = [threading.Thread(target=run) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual((errors, Server.ranges), ([], [0]))
+        self.assert_only_the_file()
