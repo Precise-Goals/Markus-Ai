@@ -24,6 +24,8 @@ class Setting(NamedTuple):
 
 SETTINGS = {
     "username": Setting("", "Your name", longest=40),
+    "ai_name": Setting("Markus", "The assistant's name", longest=30),
+    "gender": Setting("female", "The assistant's gender", choices=("female", "male", "neutral")),
     "persona": Setting("partner", "How the assistant behaves",
                        choices=("partner", "cheerful", "calm", "professional", "witty")),
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),
@@ -48,6 +50,8 @@ def check(key: str, value: Any) -> Any:
         value = " ".join(value.split())
     if rule.choices and value not in rule.choices:
         raise ValueError(f"{key} must be one of: {', '.join(map(str, rule.choices))}.")
+    if key == "ai_name" and not value:
+        raise ValueError("ai_name cannot be empty.")
     texts = value if isinstance(value, list) else [value]
     if rule.longest and any(not isinstance(t, str) or len(t) > rule.longest for t in texts):
         raise ValueError(f"{key} can be at most {rule.longest} characters long.")

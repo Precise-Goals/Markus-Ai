@@ -9,11 +9,19 @@ PERSONAS = {
 }
 
 
+GENDERS = {
+    "female": "You are a woman.",
+    "male": "You are a man.",
+    "neutral": "You are neither a man nor a woman.",
+}
+
+
 def system_prompt(s: dict) -> str:
     """The instructions the model gets with every request, built from the settings."""
     user = s["username"] or "the user"
     return "\n".join((
-        f"You are Markus, the personal AI companion of {user}, living on their Windows computer.",
+        f"You are {s['ai_name']}, the personal AI companion of {user}, "
+        f"living on their Windows computer. {GENDERS[s['gender']]}",
         PERSONAS[s["persona"]],
         "Your words are spoken aloud. Answer in 1 to 3 short sentences, "
         "without lists, markdown or emoji.",

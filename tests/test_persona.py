@@ -21,3 +21,10 @@ class PersonaTest(unittest.TestCase):
         self.assertNotIn(PERSONAS["partner"], text)
         self.assertIn("companion of Asha", text)
         self.assertIn("companion of the user", prompt())
+
+    def test_name_and_gender(self):
+        text = prompt(ai_name="Luna", gender="female")
+        self.assertIn("You are Luna,", text)
+        self.assertIn("You are a woman.", text)
+        with self.assertRaisesRegex(ValueError, "cannot be empty"):
+            settings.update(ai_name="  ")
