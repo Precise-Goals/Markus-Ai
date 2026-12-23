@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import config
+import settings
 from tests import DATA
 
 
@@ -42,3 +43,11 @@ class DataFolderTest(unittest.TestCase):
     def test_bundled_files_exist(self):
         self.assertTrue(Path(config.ASSETS_DIR, "logo.png").exists())
         self.assertTrue(list(Path(config.FONTS_DIR).glob("Poppins-*.ttf")))
+
+    def test_models_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            settings.update(models_dir=f'"{folder}"')  # Windows copies a path with quotes
+            self.assertEqual(config._models_dir(), folder)
+        self.assertNotEqual(config._models_dir(), folder)  # it was deleted
+        with self.assertRaisesRegex(ValueError, "folder that exists"):
+            settings.update(models_dir=folder)

@@ -19,10 +19,12 @@ class Setting(NamedTuple):
     choices: tuple = ()
     longest: int = 0  # characters, for a text or each text in a list
     most: int = 0  # entries in a list
+    folder: bool = False
 
 
 SETTINGS = {
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),
+    "models_dir": Setting("", "Folder for AI models. Empty uses the standard place", folder=True),
 }
 
 KINDS = {str: "text", bool: "on or off", int: "a whole number", list: "a list", dict: "a table"}
@@ -35,7 +37,11 @@ def check(key: str, value: Any) -> Any:
     rule = SETTINGS[key]
     if type(value) is not type(rule.default):
         raise ValueError(f"{key} must be {KINDS[type(rule.default)]}.")
-    if isinstance(value, str):
+    if rule.folder:
+        value = value.strip().strip('"')  # Windows copies a path with quotes
+        if value and not (os.path.isabs(value) and os.path.isdir(value)):
+            raise ValueError(f"{key} must be the full path of a folder that exists.")
+    elif isinstance(value, str):
         value = " ".join(value.split())
     if rule.choices and value not in rule.choices:
         raise ValueError(f"{key} must be one of: {', '.join(map(str, rule.choices))}.")

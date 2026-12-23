@@ -30,8 +30,14 @@ RESOURCE_DIR = getattr(sys, "_MEIPASS", PROJECT_ROOT)
 ASSETS_DIR = os.path.join(RESOURCE_DIR, "assets")
 FONTS_DIR = os.path.join(RESOURCE_DIR, "config", "fonts")
 
-MODELS_DIR = os.path.join(PROJECT_ROOT, "models")
+def _models_dir() -> str:
+    """The user's choice, else models/ beside the program if it is there."""
+    beside = os.path.join(PROJECT_ROOT, "models")
+    return settings.load()["models_dir"] or (
+        beside if os.path.isdir(beside) else os.path.join(DATA_DIR, "models")
+    )
 DATA_DIR = str(DATA_ROOT)
+MODELS_DIR = _models_dir()
 
 # Load environment variables from .env if present
 load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
