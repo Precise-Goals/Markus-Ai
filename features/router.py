@@ -11,6 +11,8 @@ import re
 import psutil
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from sysutils.guardian import gpu_memory
+
 
 class ToolPlugin:
     """Base interface for Markus custom tool plugins."""
@@ -62,21 +64,14 @@ class SystemMetricsPlugin(ToolPlugin):
         disk = psutil.disk_usage(os.path.abspath(os.sep))
         disk_free_gb = disk.free / (1024 ** 3)
 
-        # GPU info
-        gpu_status = "NVIDIA GTX 1650 Ti active with safe VRAM headroom."
-        try:
-            import torch
-            if torch.cuda.is_available():
-                vram_used = torch.cuda.memory_reserved() // (1024 * 1024)
-                gpu_status = f"GTX 1650 Ti VRAM footprint: {vram_used} MB allocated."
-        except Exception:
-            pass
+        gpu = gpu_memory()
+        gpu_status = f"The graphics card is using {gpu.used_mb} of {gpu.total_mb} megabytes." if gpu else ""
 
         return (
             f"All systems nominal. CPU utilization is at {cpu_load:.0f} percent. "
             f"System memory is utilizing {ram_used_gb:.1f} of {ram_total_gb:.1f} gigabytes. "
             f"{disk_free_gb:.1f} gigabytes available on primary disk. {gpu_status}"
-        )
+        ).strip()
 
 
 from features.web_search import extract_search_query, perform_web_search
