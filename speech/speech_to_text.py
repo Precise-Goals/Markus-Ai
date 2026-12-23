@@ -91,36 +91,11 @@ MODEL_SIZE = "large-v3-turbo"
 SAMPLE_RATE = 16000
 CHUNK_SIZE = 512                 # 32 ms chunk at 16 kHz for Silero VAD
 
-# ==============================================================================
-# MIC THRESHOLD & SOUND CLEARANCE TUNING
-# Adjust these values to calibrate how Markus hears you:
-# ==============================================================================
-# 1. RMS_ENERGY_THRESHOLD: Noise Gate
-#    - Discards background hiss, fan hum, AC noise, and room reverb.
-#    - Quiet room / whisper: 0.005 | Normal room: 0.008 | Noisy fan/PC: 0.012 - 0.018
-RMS_ENERGY_THRESHOLD = float(os.getenv("MIC_RMS_THRESHOLD", "0.008"))
-
-# 2. SPEECH_START_THRESHOLD: Silero VAD Neural Human Voice Onset Confidence (0.0 to 1.0)
-#    - Neural classifier that detects human vocal cords and filters non-human sounds
-#      (keyboard clatter, clicks, door knocks, throat clearing, dog barks).
-#    - High clearance (strictly human voice only): 0.55 - 0.65 | Default: 0.55
-SPEECH_START_THRESHOLD = float(os.getenv("VAD_SPEECH_START", "0.55"))
-
-# 3. SPEECH_CONT_THRESHOLD: Voice Continuity Hysteresis Confidence (0.0 to 1.0)
-#    - Keeps recording active through soft trailing syllables or quiet mid-sentence words.
-#    - Range: 0.35 - 0.45 | Default: 0.38
-SPEECH_CONT_THRESHOLD = float(os.getenv("VAD_SPEECH_CONT", "0.38"))
-
-# 4. Conversational Turn Timers
-#    - POST_SPEECH_PAUSE_SEC: Silence duration before concluding your turn (default 750ms).
-#    - BLANK_PAUSE_SEC: Duration of continuous silence counted as 1 idle cycle.
-#    - MAX_BLANK_PAUSES: Idle cycles before entering low-power sleep (default 3).
-POST_SPEECH_PAUSE_SEC = float(os.getenv("TURN_PAUSE_SEC", "0.75"))
-BLANK_PAUSE_SEC = 3.0
-MAX_BLANK_PAUSES = 3
-PRE_ROLL_CHUNKS = 10             # ~320 ms pre-speech buffer to catch the very first syllable
+# Microphone sensitivity and pause length live in config.py.
+BLANK_PAUSE_SEC = 3.0            # Silence counted as one idle cycle
+MAX_BLANK_PAUSES = 3             # Idle cycles before sleeping
 LOST_AFTER_SEC = 2.0             # A working microphone sends about 30 blocks a second
-MIN_SPEECH_DURATION_SEC = 0.30   # Minimum duration to filter short impulse clicks
+MIN_SPEECH_DURATION_SEC = 0.30   # Ignores clicks and other short noises
 
 # Initial prompt to anchor Whisper towards English, Hindi, and Hinglish without foreign hallucination
 LANGUAGE_PROMPT = (
@@ -387,14 +362,14 @@ class ConversationalSTT:
 
             # RMS Energy Gate
             rms_energy = float(np.sqrt(np.mean(audio_flat ** 2)))
-            has_energy = rms_energy >= RMS_ENERGY_THRESHOLD
+            has_energy = rms_energy >= MIC_RMS_THRESHOLD
 
             # Silero VAD
             # The detector writes into its input, so it gets its own copy.
             speech_prob = float(self.vad_model(audio_flat.copy())[0])
 
-            is_speech_onset = has_energy and (speech_prob >= SPEECH_START_THRESHOLD)
-            is_speech_active = has_energy and (speech_prob >= SPEECH_CONT_THRESHOLD)
+            is_speech_onset = has_energy and (speech_prob >= VAD_SPEECH_START)
+            is_speech_active = has_energy and (speech_prob >= VAD_SPEECH_CONT)
 
             with self.state_lock:
                 # If currently transcribing or playing back voice, ignore incoming audio chunks completely

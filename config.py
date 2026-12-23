@@ -62,22 +62,23 @@ TTS_VOLUME = os.getenv("TTS_VOLUME", "+0%")
 # ==============================================================================
 # 1. Acoustic Noise Gate (RMS_ENERGY_THRESHOLD):
 #    Discards constant background sound (PC fan hum, AC rumble, mic hiss).
-#    - Quiet room / headset mic: 0.006
-#    - Normal room / laptop mic : 0.012 (Calibrated)
-#    - Noisy room / high-gain mic: 0.015 - 0.022
-MIC_RMS_THRESHOLD = float(os.getenv("MIC_RMS_THRESHOLD", "0.012"))
+#    - Quiet room / headset mic: 0.005
+#    - Normal room / laptop mic : 0.008 (Default)
+#    - Noisy room / high-gain mic: 0.012 - 0.018
+MIC_RMS_THRESHOLD = float(os.getenv("MIC_RMS_THRESHOLD", "0.008"))
 
 # 2. Silero VAD Neural Human Voice Confidence (SPEECH_START_THRESHOLD):
 #    Neural network (0.0 to 1.0) that detects human vocal cord patterns.
 #    Strictly filters out non-human noises: keyboard clicks, coughing, door thumps, chair creaks.
-#    - High clearance (human voice only): 0.58 (Calibrated)
+#    - Default: 0.55
+#    - High clearance (human voice only): 0.58 - 0.65
 #    - More sensitive onset: 0.48 - 0.52
-VAD_SPEECH_START = float(os.getenv("VAD_SPEECH_START", "0.58"))
+VAD_SPEECH_START = float(os.getenv("VAD_SPEECH_START", "0.55"))
 
 # 3. Voice Continuity Hysteresis (SPEECH_CONT_THRESHOLD):
 #    Confidence needed to keep recording active during soft vowels or quiet consonants.
 #    Prevents room hiss or typing from keeping speech open.
-VAD_SPEECH_CONT = float(os.getenv("VAD_SPEECH_CONT", "0.42"))
+VAD_SPEECH_CONT = float(os.getenv("VAD_SPEECH_CONT", "0.38"))
 
 # 4. Conversational Turn Pause (POST_SPEECH_PAUSE_SEC):
 #    How long you must pause (in seconds) before Markus concludes your turn and transcribes.
