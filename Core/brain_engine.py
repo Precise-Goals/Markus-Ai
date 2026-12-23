@@ -7,6 +7,7 @@ import httpx
 
 import settings
 from Core import llama_server
+from Core.llama_server import EngineError
 from features.persona import language_note, system_prompt
 
 
@@ -30,13 +31,29 @@ class MarkusBrain:
                 "chat_template_kwargs": {"enable_thinking": False}, **options}
         with self._client.stream("POST", f"{engine.url}/v1/chat/completions",
                                  headers=engine.headers(), json=body) as reply:
+            if reply.status_code != 200:
+                raise EngineError(f"The AI model reported a problem: {_reason(reply.read())}")
+            empty = True
             for line in reply.iter_lines():
                 if line.startswith("data: ") and line != "data: [DONE]":
-                    piece = json.loads(line[6:])["choices"][0]["delta"].get("content")
+                    chunk = json.loads(line[6:])
+                    if "error" in chunk:
+                        raise EngineError(f"The AI model reported a problem: {_reason(line[6:])}")
+                    piece = chunk["choices"][0]["delta"].get("content")
                     if piece:
+                        empty = False
                         yield piece
+            if empty:
+                raise EngineError("The AI model gave no answer. Please try again.")
 
     def close(self):
         """Free the memory used by the model."""
         self._client.close()
         llama_server.stop()
+
+
+def _reason(body) -> str:
+    try:
+        return json.loads(body)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return "unknown error"

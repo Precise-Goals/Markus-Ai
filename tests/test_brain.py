@@ -4,6 +4,7 @@ from unittest.mock import patch
 import settings
 from Core import llama_server
 from Core.brain_engine import MarkusBrain
+from Core.llama_server import EngineError
 from tests import test_engine
 
 
@@ -40,3 +41,9 @@ class BrainTest(unittest.TestCase):
         self.assertIn("Hindi, written in Latin letters", self.sent("Kahani sunao!")[-1]["content"])
         for english in ("Tell me a joke.", "What is the main reason?", "He is a mere child, go to him"):
             self.assertIn("in English", self.sent(english)[-1]["content"])
+
+    def test_problems_are_not_silent(self):
+        for said, reason in (("fail", "out of video memory"), ("break", "out of video memory"),
+                             ("nothing", "gave no answer")):
+            with self.assertRaisesRegex(EngineError, reason):
+                list(self.brain.answer(said))
