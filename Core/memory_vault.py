@@ -27,6 +27,7 @@ from sysutils.terminal import safe_print
 
 CHROMA_DIR = os.path.join(DATA_DIR, "chroma_db")
 INTERACTION_LOG = os.path.join(DATA_DIR, "interaction_log.jsonl")
+MAX_REFERENCE = 600  # characters taken from each README section and each past exchange
 
 
 
@@ -106,7 +107,7 @@ class MarkusMemory:
                 for doc_list in dyn_res["documents"]:
                     for d in doc_list:
                         if d:
-                            results_text.append(f"[Personal Memory]: {d}")
+                            results_text.append(f"[Personal Memory]: {d[:MAX_REFERENCE]}")
         except Exception:
             pass
 
@@ -117,7 +118,7 @@ class MarkusMemory:
                 for doc_list in stat_res["documents"]:
                     for d in doc_list:
                         if d:
-                            results_text.append(f"[Reference Data]: {d}")
+                            results_text.append(f"[Reference Data]: {d[:MAX_REFERENCE]}")
         except Exception:
             pass
 

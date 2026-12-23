@@ -116,3 +116,9 @@ class MemoryTest(unittest.TestCase):
         context = self.memory.retrieve_context("engine")
         self.assertIn("\nIt runs on a green engine", context)
         self.assertNotIn("purple", context)
+
+    def test_long_sections_are_cut(self):
+        readme = Path(self.folder, "readme.md")
+        readme.write_text("## Everything\n" + "engine details " * 1000)
+        self.memory.seed_self_awareness(str(readme))
+        self.assertLess(len(self.memory.retrieve_context("engine details")), 1000)
