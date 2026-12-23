@@ -7,7 +7,7 @@ import httpx
 
 import settings
 from Core import llama_server
-from Core.brain_engine import SPOKEN, MarkusBrain, NoAnswer
+from Core.brain_engine import SPOKEN, MarkusBrain, NoAnswer, _tokens
 from Core.llama_server import EngineError
 from features.persona import MOOD_RULE, MOODS
 from tests import test_engine
@@ -119,17 +119,17 @@ class BrainTest(unittest.TestCase):
         answer.close()
         self.assertEqual(self.brain.turns[-1][1]["content"], "Hi ")
 
-    def test_every_mood_is_allowed(self):
-        for mood in MOODS:
-            self.assertIn(f'"{mood}"', SPOKEN)
-        self.assertIn(MOOD_RULE, self.sent()[0]["content"])
-
     def test_words_are_kept_when_the_mood_is_missing(self):
         for text, mood, words in (("[happy]Hello.", ["happy"], "Hello."), ("Hello there.", [], "Hello there."),
                                   ("Pick item [1] or two.", [], "Pick item [1] or two."), ("[silly] Hi.", [], "Hi.")):
             moods = []
             self.assertEqual("".join(self.brain._without_mood(iter(text), moods.append)), words)
             self.assertEqual(moods, mood)
+
+    def test_every_mood_is_allowed(self):
+        for mood in MOODS:
+            self.assertIn(f'"{mood}"', SPOKEN)
+        self.assertIn(MOOD_RULE, self.sent()[0]["content"])
 
     def test_follow_up_questions_have_context(self):
         for number in range(8):
@@ -139,3 +139,27 @@ class BrainTest(unittest.TestCase):
         self.assertEqual(messages[1]["content"], "question 2")
         list(self.brain.answer("hello"))
         self.assertEqual(self.brain.turns[-1][1]["content"], "Hi there.")
+
+    def test_long_conversations_are_trimmed(self):
+        for number in range(6):
+            self.brain.note(f"{number}", "क" * 1300)
+        messages = self.sent()
+        self.assertEqual(len(messages), 1 + 2 * 2 + 1)
+        self.assertEqual(messages[1]["content"][0], "4")
+
+    def test_everything_together_fits_the_model(self):
+        for context in (2048, 4096):
+            settings.update(context=context, facts=[f"{n}" + "क" * 150 for n in range(20)], persona_notes="क" * 300)
+            self.brain.turns = []
+            for _ in range(6):
+                self.brain.note("क" * 300, "क" * 300)
+            messages = self.sent("मेरा सवाल", "ख" * 5000)
+            self.assertLess(sum(_tokens(m["content"]) for m in messages) + 384, context)
+            self.assertIn("मेरा सवाल", messages[-1]["content"])
+            self.assertIn("19क", messages[0]["content"])  # the newest fact stays
+            self.assertLess(_tokens(self.sent("ग" * 9000)[-1]["content"]), context)
+
+    def test_background_comes_with_the_question(self):
+        rules, question = self.sent("who is Bruno?", "[Personal Memory]: Bruno is a cat")
+        self.assertNotIn("Bruno", rules["content"])
+        self.assertIn("Bruno is a cat\nwho is Bruno?", question["content"])

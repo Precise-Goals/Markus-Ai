@@ -17,8 +17,26 @@ SPOKEN = (
 )
 
 
+ANSWER = 384  # tokens an answer can have
+
+
 class NoAnswer(EngineError):
     pass
+
+
+def _tokens(text: str) -> float:
+    # shortcut: a careful guess (Hindi needs up to one token for each character); ask the engine's
+    # /tokenize if people meet its "exceeds the available context size".
+    return sum(0.3 if c.isascii() else 1 for c in text)
+
+
+def _cut(text: str, tokens: float) -> str:
+    """The start of the text that fits."""
+    for end, character in enumerate(text):
+        tokens -= _tokens(character)
+        if tokens < 0:
+            return text[:end]
+    return text
 
 
 class MarkusBrain:
@@ -31,11 +49,7 @@ class MarkusBrain:
 
     def answer(self, text: str, context: str = "", on_mood=lambda mood: None) -> Generator[str, None, None]:
         """Stream the answer. `context` is background the model may use."""
-        pieces = self._stream([
-            {"role": "system", "content": f"{system_prompt(settings.load())}\n{MOOD_RULE}\n{context}".strip()},
-            *(message for turn in self.turns for message in turn),
-            {"role": "user", "content": f"{text}\n{language_note(text)}"},
-        ], grammar=SPOKEN)
+        pieces = self._stream(self._messages(text, context), grammar=SPOKEN)
         said = []
         try:
             for piece in self._without_mood(pieces, on_mood):
@@ -46,6 +60,33 @@ class MarkusBrain:
                 self.note(text, "".join(said))
         if not said:
             raise NoAnswer("The AI model gave no answer. Please try again.")
+
+    def _messages(self, text: str, context: str) -> list:
+        """The rules, the last turns, and the question with its background, as far as they fit."""
+        s = settings.load()
+        room = s["context"] - ANSWER - 100  # some for the marks between the messages
+        while _tokens(system_prompt(s)) > room / 2 and s["facts"]:
+            s["facts"] = s["facts"][1:]  # the oldest first
+        rules = f"{system_prompt(s)}\n{MOOD_RULE}"
+        room -= _tokens(rules)
+        text = _cut(text, room)
+        # The background goes here and not into the rules: it can hold text by strangers,
+        # and the turns before it stay in the model's memory.
+        question = f"{text}\n{language_note(text)}"
+        context = _cut(context, room - _tokens(question))
+        question = f"{context}\n{question}".strip()
+        return [{"role": "system", "content": rules}, *self._recent(room - _tokens(question)),
+                {"role": "user", "content": question}]
+
+    def _recent(self, room: float) -> list:
+        """The newest turns that fit."""
+        kept = []
+        for turn in reversed(self.turns):
+            room -= sum(_tokens(message["content"]) for message in turn)
+            if room < 0:
+                break
+            kept = [*turn, *kept]
+        return kept
 
     def note(self, text: str, answer: str):
         """Keep a finished exchange for the questions that follow."""
@@ -92,7 +133,7 @@ class MarkusBrain:
             llama_server.stop()
             raise EngineError("The assistant is closing.")
         body = {"model": llama_server.pick("chat"), "messages": messages, "stream": True,
-                "temperature": 0.7, "max_tokens": 384,
+                "temperature": 0.7, "max_tokens": ANSWER,
                 "chat_template_kwargs": {"enable_thinking": False}, **options}
         with self._client.stream("POST", f"{engine.url}/v1/chat/completions",
                                  headers=engine.headers(), json=body) as reply:
