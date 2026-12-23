@@ -55,3 +55,22 @@ class ModelsTest(unittest.TestCase):
         self.add("gemma-4-E2B-it-Q4_0.gguf", "mmproj-gemma-4-E2B-it-Q8_0.gguf")
         self.assertEqual(llama_server.pick("chat"), "gemma-4-e2b-it-q4_0")
         self.assertEqual(llama_server.pick("vision"), "gemma-4-e2b-it-q4_0")
+
+    def test_model_list(self):
+        self.add("tiny.gguf", "see-q4.gguf", "mmproj-see-q8.gguf")
+        settings.update(context=2048, chat_model="tiny")
+        with patch.object(llama_server, "_small_card", return_value=True):
+            chat, vision = sorted(llama_server.model_list().strip().split("\n\n"), reverse=True)
+        self.assertIn("[tiny]", chat)
+        self.assertIn("c = 4096\nparallel = 2\nload-on-startup = true", chat)
+        self.assertIn("mmproj-see-q8.gguf\nno-mmproj-offload = true", vision)
+        self.assertNotIn("load-on-startup", vision)
+
+    def test_names_the_engine_cannot_read(self):
+        self.add("tiny.gguf", "c#/other.gguf", "odd [1].gguf")
+        settings.update(chat_model="tiny")
+        self.assertEqual(llama_server.model_list().count("model = "), 1)
+        for name in ("other", "odd [1]"):
+            settings.update(chat_model=name)
+            with self.assertRaisesRegex(EngineError, "Please rename or move"):
+                llama_server.model_list()

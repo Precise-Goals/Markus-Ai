@@ -1,14 +1,17 @@
 """One local llama-server for every model, shared by the window and the terminal."""
 
+import functools
 import re
 from pathlib import Path
 from typing import Dict, NamedTuple, Optional
 
 import settings
 from config import MODELS_DIR
+from sysutils.guardian import gpu_memory
 
 UNREADABLE = re.compile(r"[#;]")  # llama-server's list of models ends a line here
 STANDARD_CHAT = ("gemma-4-e2b-it-q4_0", "qwen2.5-1.5b-instruct-q4_k_m")  # best first
+SMALL_CARD_MB = 6000
 
 
 class EngineError(Exception):
@@ -73,3 +76,31 @@ def _readable(name: str, model: Model) -> str:
     if re.search(r"[\[\]]", name) or any(UNREADABLE.search(str(path)) for path in model):
         raise EngineError(f"The AI engine cannot read names with # ; [ or ]. Please rename or move {model.path}")
     return name
+
+
+@functools.cache  # asked before every answer, and it never changes
+def _small_card() -> bool:
+    gpu = gpu_memory()
+    return bool(gpu) and gpu.total_mb < SMALL_CARD_MB
+
+
+def model_list() -> str:
+    """The models in the format llama-server reads. Only the one in use is loaded."""
+    context = settings.load()["context"]
+    chat = pick("chat")
+    sections = []
+    for name, model in find_models().items():
+        try:
+            _readable(name, model)
+        except EngineError:
+            continue  # it would make the whole list unreadable
+        # Two places, so choosing a tool does not push the conversation out of memory.
+        lines = [f"[{name}]", f"model = {model.path}", "n-gpu-layers = 99", f"c = {context * 2}", "parallel = 2"]
+        if model.mmproj:
+            lines.append(f"mmproj = {model.mmproj}")
+            if _small_card():  # leaves room for speech recognition
+                lines.append("no-mmproj-offload = true")
+        if name == chat:
+            lines.append("load-on-startup = true")
+        sections.append("\n".join(lines))
+    return "\n\n".join(sections) + "\n"

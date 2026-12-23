@@ -35,6 +35,7 @@ SETTINGS = {
     "chat_model": Setting("", "Model for talking. Empty picks the standard one", longest=200),
     "vision_model": Setting("", "Model for looking at the screen. Empty picks one that can see", longest=200),
     "model_files": Setting([], "Your own GGUF files outside the models folder", longest=260, most=30),
+    "context": Setting(4096, "How much text the model can see at once, in tokens", choices=(2048, 4096, 8192)),
     "models_dir": Setting("", "Folder for AI models. Empty uses the standard place", folder=True),
 }
 
