@@ -19,11 +19,14 @@ GENDERS = {
 def system_prompt(s: dict) -> str:
     """The instructions the model gets with every request, built from the settings."""
     user = s["username"] or "the user"
-    return "\n".join((
+    lines = [
         f"You are {s['ai_name']}, the personal AI companion of {user}, "
         f"living on their Windows computer. {GENDERS[s['gender']]}",
         PERSONAS[s["persona"]],
         "Your words are spoken aloud. Answer in 1 to 3 short sentences, "
         "without lists, markdown or emoji.",
         f"Use the language {user} uses: English, Hindi or Hinglish.",
-    ))
+    ]
+    if s["persona_notes"]:
+        lines.append(f"{user} also wants this from you: {s['persona_notes']}")
+    return "\n".join(lines)

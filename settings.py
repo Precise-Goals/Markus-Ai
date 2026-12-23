@@ -28,6 +28,7 @@ SETTINGS = {
     "gender": Setting("female", "The assistant's gender", choices=("female", "male", "neutral")),
     "persona": Setting("partner", "How the assistant behaves",
                        choices=("partner", "cheerful", "calm", "professional", "witty")),
+    "persona_notes": Setting("", "Extra wishes for the persona, in your own words", longest=300),
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),
     "models_dir": Setting("", "Folder for AI models. Empty uses the standard place", folder=True),
 }
