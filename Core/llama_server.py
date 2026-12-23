@@ -1,6 +1,7 @@
 """One local llama-server for every model, shared by the window and the terminal."""
 
 import functools
+import json
 import os
 import re
 import secrets
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Dict, NamedTuple, Optional
 
 import httpx
+import psutil
 
 import settings
 from config import MODELS_DIR
@@ -18,6 +20,7 @@ from settings import DATA_ROOT
 from sysutils.guardian import gpu_memory
 
 LOG_FILE = DATA_ROOT / "engine.log"
+STATE_FILE = DATA_ROOT / "engine.json"
 START_SECONDS = 60
 PATIENCE = httpx.Timeout(2, connect=0.3)  # Windows needs 2 seconds to notice that nothing listens yet
 
@@ -122,6 +125,7 @@ class Engine(NamedTuple):
     url: str
     key: str
     pid: int
+    born: float  # tells it apart from a later program with the same pid
 
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.key}"}
@@ -131,12 +135,13 @@ def _answers(engine: Engine) -> bool:
     """Whether our own engine is there. Another program would not accept the key."""
     try:
         return httpx.get(f"{engine.url}/props", headers=engine.headers(), timeout=PATIENCE).status_code == 200
+    except httpx.ReadTimeout:
+        return True  # it is there, but busy, for example loading a model
     except httpx.HTTPError:
         return False
 
 
 def _start(models: str) -> Engine:
-    DATA_ROOT.mkdir(parents=True, exist_ok=True)
     list_file = DATA_ROOT / "models.ini"
     list_file.write_text(models, "utf-8")
     with socket.socket() as s:
@@ -145,21 +150,73 @@ def _start(models: str) -> Engine:
     key = secrets.token_hex(16)
     command = [*_command(), "--models-preset", str(list_file), "--models-max", "1",
                "--host", "127.0.0.1", "--port", str(port)]
-    with open(LOG_FILE, "wb") as log:
-        process = subprocess.Popen(
-            command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            env={**os.environ, "LLAMA_API_KEY": key},  # not on the command line, where others can read it
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
-    engine = Engine(f"http://127.0.0.1:{port}", key, process.pid)
+    try:
+        with open(LOG_FILE, "wb") as log:
+            process = subprocess.Popen(
+                command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                env={**os.environ, "LLAMA_API_KEY": key},  # not on the command line, where others can read it
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+    except OSError as e:  # for example, stopped by an antivirus program
+        raise EngineError(f"Windows did not let the AI engine start: {e}") from None
+    engine = Engine(f"http://127.0.0.1:{port}", key, process.pid, _born(process.pid))
+    _note(engine, models, [os.getpid()])  # before it answers, so that it can always be found and stopped
     deadline = time.time() + START_SECONDS
     while process.poll() is None and time.time() < deadline:
         if _answers(engine):
             return engine
         time.sleep(0.1)
-    process.kill()
+    _kill(process.pid)
     raise EngineError("The AI engine did not start.")
 
 
 def _command() -> list:
     return [str(engine_path())]
+
+
+def _born(pid: int) -> float:
+    try:
+        return psutil.Process(pid).create_time()
+    except psutil.Error:
+        return 0.0  # it has ended
+
+
+def _noted() -> tuple:
+    """The last engine, its models and the programs using it, if that very process still runs."""
+    try:
+        state = json.loads(STATE_FILE.read_text("utf-8"))
+        engine = Engine(*state["engine"])
+        if _born(engine.pid) == engine.born:
+            return engine, state["models"], [pid for pid in state["users"] if psutil.pid_exists(pid)]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None, "", []
+
+
+def connect() -> Engine:
+    """The engine that is already running, or a new one."""
+    with settings.alone("engine"):  # the window and the terminal must not both start one
+        models = model_list()
+        engine, its_models, users = _noted()
+        if engine and its_models == models and _answers(engine):
+            if os.getpid() not in users:
+                _note(engine, models, [*users, os.getpid()])
+            return engine
+        if engine:  # the user chose other models, or it no longer works
+            _kill(engine.pid)
+        return _start(models)
+
+
+def _note(engine: Engine, models: str, users: list):
+    STATE_FILE.write_text(json.dumps({"engine": engine, "models": models, "users": users}), "utf-8")
+
+
+def _kill(pid: int):
+    """End an engine together with the model processes it started."""
+    try:
+        engine = psutil.Process(pid)
+        for process in [*engine.children(recursive=True), engine]:
+            process.kill()
+        engine.wait(5)
+    except psutil.Error:
+        pass

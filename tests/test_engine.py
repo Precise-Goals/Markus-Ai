@@ -1,9 +1,13 @@
+import json
+import os
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 import psutil
 
 import settings
@@ -80,6 +84,7 @@ class ModelsTest(unittest.TestCase):
 
 class EngineTest(unittest.TestCase):
     def setUp(self):
+        settings.DATA_ROOT.mkdir(parents=True, exist_ok=True)
         self.use()
 
     def use(self, *extra):
@@ -98,3 +103,45 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(llama_server._answers(engine))
         self.assertFalse(llama_server._answers(engine._replace(key="wrong")))
         self.assertNotIn(engine.key, " ".join(psutil.Process(engine.pid).cmdline()))
+
+    def connect(self, models="[tiny]\n"):
+        with patch.object(llama_server, "model_list", return_value=models):
+            engine = llama_server.connect()
+        self.addCleanup(llama_server._kill, engine.pid)
+        return engine
+
+    def test_the_second_program_uses_the_same_engine(self):
+        self.assertEqual(self.connect(), self.connect())
+
+    def test_other_models_replace_the_engine(self):
+        first, second = self.connect(), self.connect("[other]\n")
+        self.assertNotEqual(first.pid, second.pid)
+        self.assertFalse(psutil.pid_exists(first.pid))
+
+    def test_a_note_from_a_dead_engine_is_ignored(self):
+        first = self.connect()
+        llama_server._kill(first.pid)
+        self.assertNotEqual(self.connect().pid, first.pid)
+
+    def used_by(self, *users):
+        """Change which programs the note names, and return who it named before."""
+        note = json.loads(llama_server.STATE_FILE.read_text())
+        llama_server.STATE_FILE.write_text(json.dumps({**note, "users": users or note["users"]}))
+        return note["users"]
+
+    def test_two_programs_starting_together_share_one_engine(self):
+        with patch.object(llama_server, "model_list", return_value="[tiny]\n"), ThreadPoolExecutor() as pool:
+            engines = list(pool.map(lambda _: llama_server.connect(), range(3)))
+        self.addCleanup(llama_server._kill, engines[0].pid)
+        self.assertEqual(len(set(engines)), 1)
+
+    def test_a_busy_engine_is_kept(self):
+        engine = self.connect()
+        with patch("httpx.get", side_effect=httpx.ReadTimeout("busy")):
+            self.assertEqual(self.connect(), engine)
+
+    def test_an_engine_left_by_a_crash_is_used_again(self):
+        engine = self.connect()
+        self.used_by(2**30)
+        self.assertEqual(self.connect(), engine)
+        self.assertEqual(self.used_by(), [os.getpid()])
