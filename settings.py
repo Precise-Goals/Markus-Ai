@@ -24,6 +24,8 @@ class Setting(NamedTuple):
 
 SETTINGS = {
     "username": Setting("", "Your name", longest=40),
+    "persona": Setting("partner", "How the assistant behaves",
+                       choices=("partner", "cheerful", "calm", "professional", "witty")),
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),
     "models_dir": Setting("", "Folder for AI models. Empty uses the standard place", folder=True),
 }
