@@ -12,6 +12,10 @@ import urllib.request
 from typing import List, Optional
 
 
+class SearchError(Exception):
+    """The search gave nothing to answer from. The message can be read aloud."""
+
+
 def perform_web_search(query: str, max_results: int = 4) -> List[str]:
     """
     Performs lightweight, zero-dependency web search using DuckDuckGo HTML.
@@ -56,9 +60,11 @@ def perform_web_search(query: str, max_results: int = 4) -> List[str]:
             if text and len(text) > 20:
                 cleaned_snippets.append(text)
 
-        return cleaned_snippets
-    except Exception as e:
-        return [f"Unable to retrieve live search results due to network timeout ({e})."]
+    except OSError:
+        raise SearchError("I couldn't reach the web search. Please check the internet connection.")
+    if not cleaned_snippets:
+        raise SearchError(f"I found no clear results for {clean_query}.")
+    return cleaned_snippets
 
 
 def extract_search_query(text: str) -> Optional[str]:

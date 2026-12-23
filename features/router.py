@@ -74,7 +74,7 @@ class SystemMetricsPlugin(ToolPlugin):
         ).strip()
 
 
-from features.web_search import extract_search_query, perform_web_search
+from features.web_search import SearchError, extract_search_query, perform_web_search
 
 
 class WebSearchPlugin(ToolPlugin):
@@ -96,10 +96,7 @@ class WebSearchPlugin(ToolPlugin):
         search_target = extract_search_query(query)
         if not search_target:
             return "Please specify what you would like me to search for."
-        results = perform_web_search(search_target, max_results=3)
-        if not results:
-            return f"I searched the web for '{search_target}', but found no clear results."
-        return "\n".join(results)
+        return "\n".join(perform_web_search(search_target, max_results=3))
 
 
 class MarkusRouter:
@@ -139,6 +136,8 @@ class MarkusRouter:
                         search_target = extract_search_query(clean)
                         return ("SEARCH", (search_target, result))
                     return ("TOOL", result)
+                except SearchError as e:
+                    return ("TOOL", str(e))
                 except Exception as e:
                     return ("TOOL", f"System tool error in {plugin.name}: {e}")
 
