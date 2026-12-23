@@ -1,13 +1,25 @@
 """One local llama-server for every model, shared by the window and the terminal."""
 
 import functools
+import os
 import re
+import secrets
+import socket
+import subprocess
+import time
 from pathlib import Path
 from typing import Dict, NamedTuple, Optional
 
+import httpx
+
 import settings
 from config import MODELS_DIR
+from settings import DATA_ROOT
 from sysutils.guardian import gpu_memory
+
+LOG_FILE = DATA_ROOT / "engine.log"
+START_SECONDS = 60
+PATIENCE = httpx.Timeout(2, connect=0.3)  # Windows needs 2 seconds to notice that nothing listens yet
 
 UNREADABLE = re.compile(r"[#;]")  # llama-server's list of models ends a line here
 STANDARD_CHAT = ("gemma-4-e2b-it-q4_0", "qwen2.5-1.5b-instruct-q4_k_m")  # best first
@@ -104,3 +116,50 @@ def model_list() -> str:
             lines.append("load-on-startup = true")
         sections.append("\n".join(lines))
     return "\n\n".join(sections) + "\n"
+
+
+class Engine(NamedTuple):
+    url: str
+    key: str
+    pid: int
+
+    def headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.key}"}
+
+
+def _answers(engine: Engine) -> bool:
+    """Whether our own engine is there. Another program would not accept the key."""
+    try:
+        return httpx.get(f"{engine.url}/props", headers=engine.headers(), timeout=PATIENCE).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def _start(models: str) -> Engine:
+    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    list_file = DATA_ROOT / "models.ini"
+    list_file.write_text(models, "utf-8")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    key = secrets.token_hex(16)
+    command = [*_command(), "--models-preset", str(list_file), "--models-max", "1",
+               "--host", "127.0.0.1", "--port", str(port)]
+    with open(LOG_FILE, "wb") as log:
+        process = subprocess.Popen(
+            command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            env={**os.environ, "LLAMA_API_KEY": key},  # not on the command line, where others can read it
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    engine = Engine(f"http://127.0.0.1:{port}", key, process.pid)
+    deadline = time.time() + START_SECONDS
+    while process.poll() is None and time.time() < deadline:
+        if _answers(engine):
+            return engine
+        time.sleep(0.1)
+    process.kill()
+    raise EngineError("The AI engine did not start.")
+
+
+def _command() -> list:
+    return [str(engine_path())]

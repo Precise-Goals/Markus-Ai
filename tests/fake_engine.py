@@ -1,0 +1,39 @@
+"""Acts like llama-server for tests: same arguments, same key check, canned answers."""
+
+import json
+import os
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+if "crash" in sys.argv:
+    print("loading model\nerror: out of video memory")
+    sys.exit(1)
+
+KEY = f"Bearer {os.environ['LLAMA_API_KEY']}"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.headers.get("Authorization") == KEY else 401)
+        self.end_headers()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        said = body["messages"][-1]["content"]
+        if said == "die":
+            os._exit(1)
+        self.send_response(500 if said == "fail" else 200)
+        self.end_headers()
+        if said == "fail":
+            self.wfile.write(b'{"error": {"message": "out of video memory"}}')
+            return
+        for piece in [] if said == "nothing" else ["[hap", "py] ", "Hi ", "there."]:
+            line = json.dumps({"choices": [{"delta": {"content": piece}}]})
+            self.wfile.write(f"data: {line}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def log_message(self, *args):
+        pass
+
+
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).serve_forever()

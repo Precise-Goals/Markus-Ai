@@ -1,7 +1,10 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import psutil
 
 import settings
 from Core import llama_server
@@ -74,3 +77,24 @@ class ModelsTest(unittest.TestCase):
             settings.update(chat_model=name)
             with self.assertRaisesRegex(EngineError, "Please rename or move"):
                 llama_server.model_list()
+
+class EngineTest(unittest.TestCase):
+    def setUp(self):
+        self.use()
+
+    def use(self, *extra):
+        fake = [sys.executable, str(Path(__file__).with_name("fake_engine.py")), *extra]
+        patcher = patch.object(llama_server, "_command", return_value=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def start(self):
+        engine = llama_server._start("[tiny]\n")
+        self.addCleanup(psutil.Process(engine.pid).kill)
+        return engine
+
+    def test_only_the_right_key_is_accepted(self):
+        engine = self.start()
+        self.assertTrue(llama_server._answers(engine))
+        self.assertFalse(llama_server._answers(engine._replace(key="wrong")))
+        self.assertNotIn(engine.key, " ".join(psutil.Process(engine.pid).cmdline()))
