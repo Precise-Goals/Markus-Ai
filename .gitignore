@@ -75,5 +75,6 @@ logs/
 .cache/
 
 # Local Vector DB & Personal Interaction Logs
-data/chroma_db/
-data/interaction_log.jsonl
+data/
+jarvis_memory/
+config/user_profile.json
