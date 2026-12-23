@@ -75,3 +75,13 @@ class SettingsTest(unittest.TestCase):
         settings.DATA_ROOT.mkdir(parents=True, exist_ok=True)
         settings.SETTINGS_FILE.write_text('{"theme": "light"}', "utf-8-sig")
         self.assertEqual(settings.load()["theme"], "light")
+
+    def test_typed_values(self):
+        extra = {"flag": settings.Setting(True, ""), "size": settings.Setting(2, "", choices=(2, 4))}
+        with patch.dict(settings.SETTINGS, extra):
+            self.assertIs(settings.parse("flag", "Off"), False)
+            self.assertEqual(settings.parse("size", "4"), 4)
+            self.assertEqual(settings.parse("theme", " light "), "light")
+            for key, text, reason in (("flag", "maybe", "on or off"), ("size", "big", "whole number")):
+                with self.assertRaisesRegex(ValueError, reason):
+                    settings.parse(key, text)

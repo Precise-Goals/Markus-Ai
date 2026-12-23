@@ -146,3 +146,17 @@ def update(**changes) -> dict:
             saved = {}
         _write({**saved, **checked})
     return load()
+
+
+def parse(key: str, text: str) -> Any:
+    """Turn what someone typed into a value for this setting."""
+    kind = type(SETTINGS[key].default) if key in SETTINGS else str
+    if kind is bool:
+        answers = {"on": True, "yes": True, "true": True, "off": False, "no": False, "false": False}
+        text = answers.get(text.strip().lower(), text)
+    elif kind is int:
+        try:
+            text = int(text)
+        except ValueError:
+            pass  # check() explains what is allowed
+    return check(key, text)
