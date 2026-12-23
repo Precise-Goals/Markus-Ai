@@ -62,6 +62,7 @@ def setup_cuda_dlls():
 setup_cuda_dlls()
 
 from config import PROJECT_ROOT, MODELS_DIR
+from Core.downloads import speech_model
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.environ["HF_HOME"] = MODELS_DIR
 
@@ -162,6 +163,8 @@ class ConversationalSTT:
     def _init_whisper(self):
         """Initialize Whisper on GPU using int8_float16 or fallback to CPU."""
         hf_token = os.getenv("HF_TOKEN")
+        # With a name instead of a folder, the library downloads the model without telling anyone.
+        self.model_size = str(speech_model() or self.model_size)
         try:
             import ctranslate2
             if ctranslate2.get_cuda_device_count() > 0:

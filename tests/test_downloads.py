@@ -1,4 +1,5 @@
 import hashlib
+import io
 import tempfile
 import threading
 import unittest
@@ -7,10 +8,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from Core import downloads
-from Core.downloads import DownloadError, fetch
+import settings
+from config import MODELS_DIR
+from Core import downloads, llama_server
+from Core.downloads import DownloadError, fetch, install, missing
+from Core.llama_server import STANDARD_CHAT
+from speech import speech_to_text
 from tests import DATA
 
+OLD_SPEECH = "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo"
 BODY = bytes(range(256)) * 1200
 SHA256 = hashlib.sha256(BODY).hexdigest()
 
@@ -19,10 +25,11 @@ class Server(BaseHTTPRequestHandler):
     """Serves BODY. plan says how the next requests go wrong, in words or as extra headers;
     ranges is what was asked for."""
 
-    plan, ranges = [], []
+    plan, ranges, files = [], [], {}
     body = BODY
 
     def do_GET(self):
+        full = self.files.get(self.path, self.body)
         start = int((self.headers["Range"] or "bytes=0-")[6:-1])
         self.ranges.append(start)
         how = self.plan.pop(0) if self.plan else "well"
@@ -31,14 +38,14 @@ class Server(BaseHTTPRequestHandler):
         if isinstance(how, int):
             return self.send_error(how)
         if start and how != "no range":
-            if start >= len(self.body):
+            if start >= len(full):
                 return self.send_error(416)
             self.send_response(206)
-            self.send_header("Content-Range", f"bytes {start}-{len(self.body) - 1}/{len(self.body)}")
+            self.send_header("Content-Range", f"bytes {start}-{len(full) - 1}/{len(full)}")
         else:
             start = 0
             self.send_response(200)
-        body = self.body[start:]
+        body = full[start:]
         if how != "no length":
             self.send_header("Content-Length", str(len(body)))
         for header in how.items() if isinstance(how, dict) else ():
@@ -290,10 +297,10 @@ class UnzipTest(unittest.TestCase):
 
     def unzip(self):
         with downloads._alone(self.engine, None):
-            downloads.unzip(self.archive, self.engine)
+            downloads.unzip(self.archive, self.engine, "abc")
 
     def assert_engine(self, text, *others):
-        self.assertEqual({f.name: f.read_text() for f in self.engine.iterdir()},
+        self.assertEqual({f.name: f.read_text() for f in self.engine.iterdir() if f.name != downloads.STAMP},
                          {"llama-server.exe": text, "ggml.dll": text})
         self.assertEqual({f.name for f in self.folder.iterdir()}, {"llama-cpp", "llama-cpp.zip", *others})
 
@@ -311,7 +318,7 @@ class UnzipTest(unittest.TestCase):
         with patch.object(downloads.os, "fsync", side_effect=lambda file: steps.append("save")), \
                 patch.object(downloads.os, "replace", side_effect=lambda *a: (steps.append("move"), replace(*a))):
             self.unzip()
-        self.assertEqual(steps, ["save", "save", "move"])
+        self.assertEqual(steps, ["save", "save", "save", "move"])
 
     def test_the_users_own_files_are_set_aside(self):
         self.old_engine(**{"models/mine.gguf": "mine"})
@@ -359,3 +366,148 @@ class UnzipTest(unittest.TestCase):
             with self.assertRaisesRegex(DownloadError, "Free some space"):
                 self.unzip()
         self.assertFalse(self.engine.exists())
+
+
+class ComponentsTest(DownloadsTest):
+    """The real components, with small files from the test server."""
+
+    def setUp(self):
+        super().setUp()
+        settings.SETTINGS_FILE.unlink(missing_ok=True)
+        zipped = io.BytesIO()
+        with zipfile.ZipFile(zipped, "w") as archive:
+            archive.writestr("llama-server.exe", "engine")
+        self.components, Server.files = {}, {}
+        for c in downloads.COMPONENTS:
+            data = zipped.getvalue() if c.unzip else b"GGUF" + c.name.encode()
+            Server.files["/" + c.name] = data
+            self.components[c.name] = c._replace(
+                url=self.url.replace("file", c.name), size=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                dest=self.folder / c.dest.relative_to(MODELS_DIR))
+        for module, name, value in ((downloads, "COMPONENTS", tuple(self.components.values())),
+                                    (llama_server, "MODELS_DIR", str(self.folder))):
+            patcher = patch.object(module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        # Most tests are about the other components, so speech recognition is already there.
+        for c in downloads.COMPONENTS:
+            if c.name.startswith("speech-"):
+                self.add(f"{OLD_SPEECH}/snapshots/0a36/{c.dest.name}")
+
+    def add(self, name):
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"GGUF")
+        return path
+
+    def names(self, *args, **options):
+        return [c.name for c in missing(*args, **options)]
+
+    def test_everything_missing_is_installed_where_the_engine_looks(self):
+        self.assertEqual(self.names(), ["llama.cpp", "gemma-4-e2b"])
+        for component in missing():
+            install(component)
+        self.assertEqual(self.names(), [])
+        self.assertEqual(llama_server.engine_path().read_text(), "engine")
+        self.assertEqual(llama_server.pick("chat"), STANDARD_CHAT[0])
+        self.assertEqual({f.name for f in self.folder.iterdir()}, {"llama-cpp", "gemma-4-e2b", OLD_SPEECH})
+
+    def test_a_model_that_is_already_there_is_not_needed(self):
+        for name in STANDARD_CHAT:
+            with self.subTest(name):
+                model = self.add(f"elsewhere/{name.upper()}.gguf")
+                self.assertEqual(self.names(), ["llama.cpp"])
+                model.unlink()
+
+    def test_a_model_the_user_chose_is_enough(self):
+        self.add("mine.gguf")
+        self.assertIn("gemma-4-e2b", self.names())
+        settings.update(chat_model="mine")
+        self.assertNotIn("gemma-4-e2b", self.names())
+        settings.update(chat_model="deleted")
+        self.assertIn("gemma-4-e2b", self.names())
+
+    def test_waiting_for_the_engine_shows_what_the_other_program_has(self):
+        engine, seen, stop = self.components["llama.cpp"], set(), iter([False] * 6)
+        (self.folder / "llama-cpp.zip.part").write_bytes(b"PK")
+        with self.assertRaisesRegex(DownloadError, "Download stopped"), downloads._alone(engine.dest, None):
+            install(engine, lambda *args: seen.add(args), lambda: next(stop, True))
+        self.assertEqual((seen, Server.ranges), ({(2, engine.size)}, []))
+
+    def test_an_engine_from_an_older_version_is_replaced(self):
+        self.add("llama-cpp/llama-server.exe").write_bytes(b"")
+        for stamp in (None, "of another version"):
+            if stamp:
+                (self.folder / "llama-cpp" / downloads.STAMP).write_text(stamp)
+            self.assertIn("llama.cpp", self.names())
+            install(self.components["llama.cpp"])
+            self.assertNotIn("llama.cpp", self.names())
+            self.assertEqual(llama_server.engine_path().read_text(), "engine")
+            self.assertEqual({f.name for f in self.folder.iterdir()}, {"llama-cpp", OLD_SPEECH})
+
+    def test_an_engine_removed_by_an_antivirus_program(self):
+        old, unpack, unzip = self.add("llama-cpp/llama-server.exe"), zipfile.ZipFile.extractall, downloads.unzip
+
+        def remove_at_once(archive, folder):
+            unpack(archive, folder)
+            (folder / "llama-server.exe").unlink()
+
+        def remove_later(archive, folder, sha256):
+            unzip(archive, folder, sha256)
+            (folder / "llama-server.exe").unlink()
+
+        for target, name, action in ((zipfile.ZipFile, "extractall", remove_at_once),
+                                     (downloads, "unzip", remove_later)):
+            with self.subTest(name), patch.object(target, name, action):
+                with self.assertRaisesRegex(DownloadError, r"antivirus program .* belongs in .*llama-cpp\.$"):
+                    install(self.components["llama.cpp"])
+                self.assertEqual(old.exists(), name == "extractall")  # the old engine stays while it can
+                self.assertIn("llama.cpp", self.names())
+        install(self.components["llama.cpp"])
+        self.assertEqual(Server.ranges, [0])  # the zip was kept
+
+    def test_speech_recognition_is_loaded_from_where_it_was_found(self):
+        def loaded():
+            with patch.object(speech_to_text, "WhisperModel") as model:
+                speech_to_text.ConversationalSTT()
+            return Path(model.call_args.args[0])
+
+        old = self.folder / OLD_SPEECH / "snapshots" / "0a36"
+        self.assertEqual(loaded(), old)
+        (old / "model.bin").unlink()
+        files = [c for c in missing() if c.title == "Speech recognition"]
+        self.assertEqual([c.dest.name for c in files], ["config.json", "preprocessor_config.json", "tokenizer.json",
+                                                        "vocabulary.json", "model.bin"])
+        for file in files[:-1]:
+            install(file)
+        self.assertEqual(self.names()[-1:], ["speech-model.bin"])
+        self.assertEqual(loaded(), Path(speech_to_text.MODEL_SIZE))
+        install(files[-1])
+        self.assertEqual(loaded(), self.folder / "faster-whisper-large-v3-turbo")
+        self.assertNotIn("speech-model.bin", self.names())
+
+    def test_two_programs_install_the_engine_once(self):
+        engine, errors = self.components["llama.cpp"], []
+
+        def run():
+            try:
+                install(engine)
+            except Exception as e:
+                errors.append(e)
+
+        threads = [threading.Thread(target=run) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual((errors, Server.ranges), ([], [0]))
+        self.assertEqual({f.name for f in self.folder.iterdir()}, {"llama-cpp", OLD_SPEECH})
+
+    def test_an_engine_that_was_downloaded_but_not_unpacked_needs_no_internet(self):
+        engine = self.components["llama.cpp"]
+        with patch.object(downloads, "unzip", side_effect=OSError(5, "Input/output error")):
+            with self.assertRaises(DownloadError):
+                install(engine)
+        install(engine)
+        self.assertEqual((Server.ranges, self.names()), ([0], ["gemma-4-e2b"]))

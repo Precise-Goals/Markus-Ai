@@ -10,9 +10,13 @@ import zipfile
 from contextlib import contextmanager, suppress
 from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 
 import httpx
 
+import settings
+from config import MODELS_DIR
+from Core.llama_server import STANDARD_CHAT, find_models
 from settings import _patiently
 
 BUSY = {408, 416, 429}  # worth another try, like every 5xx
@@ -21,6 +25,108 @@ STOPPED = "Download stopped. Start it again to continue where it left off."
 
 class DownloadError(Exception):
     """The download did not finish. The message is a sentence for the user."""
+
+
+class Component(NamedTuple):
+    name: str
+    title: str
+    url: str
+    size: int
+    sha256: str
+    dest: Path  # a folder when the download is a zip
+    unzip: bool = False
+
+
+GEMMA = "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880"
+WHISPER = ("https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/"
+           "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf")
+
+COMPONENTS = (
+    Component(
+        "llama.cpp", "AI engine (llama.cpp)",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b10786/llama-b10786-bin-win-vulkan-x64.zip",
+        35208337, "044ee17fb5bf14a9abec2d63c937a104641b60f9064b6cd805a2a72d57935e6a",
+        Path(MODELS_DIR, "llama-cpp"), unzip=True,
+    ),
+    Component(
+        "gemma-4-e2b", "Chat model (Gemma 4 E2B)", f"{GEMMA}/gemma-4-E2B-it-Q4_0.gguf",
+        2841481184, "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+        Path(MODELS_DIR, "gemma-4-e2b", "gemma-4-E2B-it-Q4_0.gguf"),
+    ),
+    *(Component(f"speech-{file}", "Speech recognition", f"{WHISPER}/{file}", size, sha256,
+                Path(MODELS_DIR, "faster-whisper-large-v3-turbo", file))
+      for file, size, sha256 in (
+          ("config.json", 2263, "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e"),
+          ("preprocessor_config.json", 340, "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"),
+          ("tokenizer.json", 2710337, "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd"),
+          ("vocabulary.json", 1068114, "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"),
+          ("model.bin", 1617884929, "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"),
+      )),
+)
+
+
+def missing() -> list[Component]:
+    """What still has to be downloaded before Markus can listen and answer.
+
+    The chat model is not needed when a standard one is anywhere in the models
+    folder, or when the user chose another one."""
+    models = find_models()
+    can_chat = any(name in models for name in (*STANDARD_CHAT, settings.load()["chat_model"]))
+    engine, model, *ears = COMPONENTS
+    needed = []
+    if not _unpacked(engine):
+        needed.append(engine)
+    if not can_chat:
+        needed.append(model)
+    if not speech_model():
+        needed += [c for c in ears if not c.dest.exists()]
+    return needed
+
+
+def speech_model() -> Path | None:
+    """The folder with a complete speech recognition model: ours, or the one from an older version of Markus."""
+    files = [c.dest for c in COMPONENTS if c.name.startswith("speech-")]
+    ours = files[0].parent
+    old = ours.parent / "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo" / "snapshots"
+    for folder in (ours, *old.glob("*")):
+        if all((folder / file.name).exists() for file in files):
+            return folder
+    return None
+
+
+ENGINE = "llama-server.exe"
+STAMP = "markus.sha256"  # beside the engine, says which download it came from
+
+
+def install(component: Component, on_progress=lambda done, total: None, cancelled=lambda: False) -> None:
+    """Download one component and put it where Markus looks for it."""
+    _, _, url, size, sha256, dest, zipped = component
+    if not zipped:
+        return fetch(url, dest, size, sha256, on_progress, cancelled)
+    archive = dest.with_name(dest.name + ".zip")
+
+    def wait():
+        _wait(0.2, cancelled)
+        on_progress(_size(archive.with_name(archive.name + ".part")), size)
+
+    with _alone(dest, wait):
+        if not _unpacked(component):  # another program may have done it meanwhile
+            fetch(url, archive, size, sha256, on_progress, cancelled)
+            unzip(archive, dest, sha256)
+            _check_engine(dest)
+            archive.unlink()
+
+
+def _unpacked(component: Component) -> bool:
+    """Whether this version of the engine is there. An older version of Markus may have left another one."""
+    stamp = component.dest / STAMP
+    return (component.dest / ENGINE).exists() and stamp.exists() and stamp.read_bytes() == component.sha256.encode()
+
+
+def _check_engine(folder: Path):
+    if not (folder / ENGINE).exists():
+        raise DownloadError(f"{ENGINE} disappeared while it was unpacked. Your antivirus program probably removed "
+                            f"it. Allow it there, then try again. It belongs in {folder.with_suffix('')}.")
 
 
 def fetch(url: str, dest: Path, size: int = 0, sha256: str = "",
@@ -99,8 +205,8 @@ def _receive(url: str, part: Path, size: int, on_progress, cancelled):
     on_progress(done, total)
 
 
-def unzip(archive: Path, folder: Path):
-    """Make folder hold what is in the zip. It changes only once everything is unpacked.
+def unzip(archive: Path, folder: Path, sha256: str):
+    """Make folder hold the engine in the zip. It changes only once everything is unpacked.
 
     Call this inside _alone. What the user kept in the folder is set aside, not deleted."""
     new = folder.with_name(folder.name + ".new")
@@ -114,10 +220,12 @@ def unzip(archive: Path, folder: Path):
                                     "Update Markus, then try again.")
             _check_space(folder.parent, sum(file.file_size for file in files.infolist()))
             files.extractall(new)
+        (new / STAMP).write_text(sha256)
         for file in new.rglob("*"):
             if file.is_file():
                 with open(file, "rb+") as data:
                     os.fsync(data.fileno())  # a power cut must not leave an engine with holes
+        _check_engine(new)
         replaced = folder.exists()
         if replaced:
             _patiently(lambda: os.replace(folder, old))
