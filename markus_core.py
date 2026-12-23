@@ -55,8 +55,6 @@ class MarkusCore:
         safe_print("[Core ⚙️] Initializing Cognitive Intent Router...")
         self.router = MarkusRouter()
 
-        # 4. Initialize Brain Engine (GGUF LLM Token Streamer)
-        safe_print("[Core ⚙️] Initializing Brain Engine (Qwen-2.5-1.5B GGUF)...")
         self.brain = MarkusBrain()
 
         # 5. Initialize Voice Layer (Sentence-Streaming TTS)
@@ -134,10 +132,7 @@ class MarkusCore:
                 response_tokens = []
 
                 def search_token_stream():
-                    for token in self.brain.stream_cleaned_tokens(
-                        f"Search result inquiry: {search_target}",
-                        memory_context=search_context,
-                    ):
+                    for token in self.brain.answer(search_target, search_context):
                         safe_print(token, end="")
                         response_tokens.append(token)
                         yield token
@@ -160,7 +155,7 @@ class MarkusCore:
 
             def token_stream_tee():
                 """Feeds tokens to stdout and TTS generator simultaneously."""
-                for token in self.brain.stream_cleaned_tokens(clean_transcript, memory_context=rag_context):
+                for token in self.brain.answer(clean_transcript, rag_context):
                     safe_print(token, end="")
                     response_tokens.append(token)
                     yield token

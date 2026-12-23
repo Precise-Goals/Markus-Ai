@@ -1,49 +1,42 @@
-import json
-import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
 
 import settings
+from Core import llama_server
 from Core.brain_engine import MarkusBrain
-
-
-class FakeModel(BaseHTTPRequestHandler):
-    """Stands in for llama-server: records requests and streams a fixed answer."""
-
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-
-    def do_POST(self):
-        self.server.asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-        self.send_response(200)
-        self.end_headers()
-        for piece in self.server.answer:
-            line = json.dumps({"choices": [{"delta": {"content": piece}}]})
-            self.wfile.write(f"data: {line}\n\n".encode())
-        self.wfile.write(b"data: [DONE]\n\n")
-
-    def log_message(self, *args):
-        pass
+from tests import test_engine
 
 
 class BrainTest(unittest.TestCase):
+    use = test_engine.EngineTest.use
+
     def setUp(self):
+        settings.DATA_ROOT.mkdir(parents=True, exist_ok=True)
         settings.SETTINGS_FILE.unlink(missing_ok=True)
-        self.server = HTTPServer(("127.0.0.1", 0), FakeModel)
-        self.server.asked, self.server.answer = [], ["Hi ", "there."]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-        self.brain = MarkusBrain(port=self.server.server_port)
+        self.use()
+        for name, value in (("model_list", "[tiny]\n"), ("pick", "tiny")):
+            patcher = patch.object(llama_server, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.brain = MarkusBrain()
         self.addCleanup(self.brain.close)
 
-    def system_message(self):
-        return self.server.asked[-1]["messages"][0]["content"]
+    def sent(self, text="hello", context=""):
+        """The messages the model would get."""
+        with patch.object(self.brain, "_stream", return_value=iter(())) as stream:
+            list(self.brain.answer(text, context))
+        return stream.call_args.args[0]
+
+    def test_streams_the_answer(self):
+        self.assertTrue("".join(self.brain.answer("hello")).endswith("Hi there."))
 
     def test_a_new_name_works_from_the_next_sentence(self):
-        self.assertEqual("".join(self.brain.stream_cleaned_tokens("hello")), "Hi there.")
-        self.assertIn("You are Markus,", self.system_message())
+        self.assertIn("You are Markus,", self.sent()[0]["content"])
         settings.update(ai_name="Luna")
-        list(self.brain.stream_cleaned_tokens("hello"))
-        self.assertIn("You are Luna,", self.system_message())
+        self.assertIn("You are Luna,", self.sent()[0]["content"])
+
+    def test_asks_for_an_answer_in_the_language_of_the_message(self):
+        self.assertIn("in Devanagari", self.sent("कहानी सुनाओ")[-1]["content"])
+        self.assertIn("Hindi, written in Latin letters", self.sent("Kahani sunao!")[-1]["content"])
+        for english in ("Tell me a joke.", "What is the main reason?", "He is a mere child, go to him"):
+            self.assertIn("in English", self.sent(english)[-1]["content"])

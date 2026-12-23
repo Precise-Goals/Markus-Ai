@@ -1,5 +1,7 @@
 """Who the assistant is, and what it knows about the user."""
 
+import re
+
 import settings
 
 PERSONAS = {
@@ -34,7 +36,6 @@ def system_prompt(s: dict) -> str:
         PERSONAS[s["persona"]],
         "Your words are spoken aloud. Answer in 1 to 3 short sentences, "
         "without lists, markdown or emoji.",
-        f"Use the language {user} uses: English, Hindi or Hinglish.",
     ]
     if s["persona_notes"]:
         lines.append(f"{user} also wants this from you: {s['persona_notes']}")
@@ -42,6 +43,23 @@ def system_prompt(s: dict) -> str:
         lines.append(f'Facts about {user}, who is talking to you now. Say "you" to {user}:')
         lines += [f"- {fact}" for fact in s["facts"]]
     return "\n".join(lines)
+
+
+# Everyday Hindi words that no English sentence has. "main", "mere" and "to" are left out for that reason.
+HINGLISH = set(
+    "hai hain hoon hun kya kyu kyun kyon kaise kaisa kaisi kaun kab kahan kitna kitni kitne mera meri mujhe tum "
+    "tumhara tumhari aap aapka aapki nahi nahin mein bhi karo batao bata sunao suno raha rahi rahe aaj acha accha "
+    "achha theek yaar bahut gaya gayi chahiye namaste karna".split()
+)
+
+
+def language_note(text: str) -> str:
+    """Added to each message, because a rule in the instructions pulls every answer into one language."""
+    if re.search("[\u0900-\u097f]", text):
+        return "(Answer in Hindi, in Devanagari.)"
+    if HINGLISH.intersection(re.findall("[a-z]+", text.lower())):
+        return "(Answer in Hindi, written in Latin letters.)"
+    return "(Answer in English.)"
 
 
 def remember(fact: str) -> str:
