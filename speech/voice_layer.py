@@ -164,9 +164,8 @@ class MarkusVoice:
                 self._audio_queue.put(audio)
         finally:
             loop.close()
-
-        self._audio_queue.put(None)
-        playback_thread.join()
+            self._audio_queue.put(None)
+            playback_thread.join()
 
     def stream_and_play(self, token_generator: Generator[str, None, None]):
         """
@@ -186,9 +185,8 @@ class MarkusVoice:
                         self._audio_queue.put(audio_chunk)
         finally:
             loop.close()
-
-        self._audio_queue.put(None)
-        playback_thread.join()
+            self._audio_queue.put(None)
+            playback_thread.join()
 
     def stop(self):
         """Signals worker to stop and flushes playback queue."""
