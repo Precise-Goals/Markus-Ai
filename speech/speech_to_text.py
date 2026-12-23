@@ -372,7 +372,8 @@ class ConversationalSTT:
             has_energy = rms_energy >= RMS_ENERGY_THRESHOLD
 
             # Silero VAD
-            speech_prob = float(self.vad_model(audio_flat)[0])
+            # The detector writes into its input, so it gets its own copy.
+            speech_prob = float(self.vad_model(audio_flat.copy())[0])
 
             is_speech_onset = has_energy and (speech_prob >= SPEECH_START_THRESHOLD)
             is_speech_active = has_energy and (speech_prob >= SPEECH_CONT_THRESHOLD)
