@@ -2,6 +2,7 @@ import hashlib
 import tempfile
 import threading
 import unittest
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -268,3 +269,93 @@ class FetchTest(DownloadsTest):
             thread.join()
         self.assertEqual((errors, Server.ranges), ([], [0]))
         self.assert_only_the_file()
+
+
+class UnzipTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(dir=DATA))
+        self.engine = self.folder / "llama-cpp"
+        self.archive = self.folder / "llama-cpp.zip"
+        self.pack({"llama-server.exe": "new", "ggml.dll": "new"})
+
+    def pack(self, files):
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            for name, text in files.items():
+                archive.writestr(name, text)
+
+    def old_engine(self, **more):
+        for name, text in {"llama-server.exe": "old", "ggml.dll": "old", **more}.items():
+            (self.engine / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.engine / name).write_text(text)
+
+    def unzip(self):
+        with downloads._alone(self.engine, None):
+            downloads.unzip(self.archive, self.engine)
+
+    def assert_engine(self, text, *others):
+        self.assertEqual({f.name: f.read_text() for f in self.engine.iterdir()},
+                         {"llama-server.exe": text, "ggml.dll": text})
+        self.assertEqual({f.name for f in self.folder.iterdir()}, {"llama-cpp", "llama-cpp.zip", *others})
+
+    def test_a_new_engine(self):
+        self.unzip()
+        self.assert_engine("new")
+
+    def test_an_old_engine_is_replaced(self):
+        self.old_engine()
+        self.unzip()
+        self.assert_engine("new")
+
+    def test_everything_is_on_the_disk_before_the_move(self):
+        steps, replace = [], downloads.os.replace
+        with patch.object(downloads.os, "fsync", side_effect=lambda file: steps.append("save")), \
+                patch.object(downloads.os, "replace", side_effect=lambda *a: (steps.append("move"), replace(*a))):
+            self.unzip()
+        self.assertEqual(steps, ["save", "save", "move"])
+
+    def test_the_users_own_files_are_set_aside(self):
+        self.old_engine(**{"models/mine.gguf": "mine"})
+        self.unzip()
+        old, = self.folder.glob("llama-cpp.old-*")
+        self.assertEqual((old / "models/mine.gguf").read_text(), "mine")
+        self.assert_engine("new", old.name)
+
+    def test_entries_outside_the_folder_are_refused(self):
+        for name in ("../evil.dll", "a/../../evil.dll", "C:/evil.dll", "/evil.dll", "..\\evil.dll"):
+            with self.subTest(name):
+                self.pack({"llama-server.exe": "new", name: "evil"})
+                with self.assertRaisesRegex(DownloadError, "tries to write outside its folder"):
+                    self.unzip()
+                self.assertEqual([f.name for f in self.folder.iterdir()], ["llama-cpp.zip"])
+
+    def test_a_failure_halfway_leaves_the_old_engine(self):
+        self.old_engine()
+        replace = downloads.os.replace
+
+        def fail_on_new(source, target):
+            if Path(source).name == "llama-cpp.new":
+                raise OSError(5, "Input/output error")
+            replace(source, target)
+
+        for name, broken in (("os.replace", fail_on_new), ("zipfile.ZipFile.extractall", OSError(28, "full"))):
+            with self.subTest(name), patch(name, side_effect=broken), self.assertRaises(DownloadError):
+                self.unzip()
+            self.assert_engine("old")
+
+    def test_leftovers_of_a_crash_are_not_mixed_in(self):
+        (self.folder / "llama-cpp.new").mkdir()
+        (self.folder / "llama-cpp.new" / "ggml-old.dll").write_text("old")
+        self.unzip()
+        self.assert_engine("new")
+
+    def test_an_engine_in_use(self):
+        self.old_engine()
+        with open(self.engine / "ggml.dll"), self.assertRaisesRegex(DownloadError, "Close other programs"):
+            self.unzip()
+        self.assert_engine("old")
+
+    def test_too_little_space(self):
+        with patch.object(downloads.shutil, "disk_usage", return_value=Mock(free=1)):
+            with self.assertRaisesRegex(DownloadError, "Free some space"):
+                self.unzip()
+        self.assertFalse(self.engine.exists())

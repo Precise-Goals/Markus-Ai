@@ -6,6 +6,7 @@ import msvcrt
 import os
 import shutil
 import time
+import zipfile
 from contextlib import contextmanager, suppress
 from functools import cache
 from pathlib import Path
@@ -96,6 +97,40 @@ def _receive(url: str, part: Path, size: int, on_progress, cancelled):
             file.flush()
             os.fsync(file.fileno())  # a power cut must not leave a complete-looking file with holes
     on_progress(done, total)
+
+
+def unzip(archive: Path, folder: Path):
+    """Make folder hold what is in the zip. It changes only once everything is unpacked.
+
+    Call this inside _alone. What the user kept in the folder is set aside, not deleted."""
+    new = folder.with_name(folder.name + ".new")
+    old = folder.with_name(f"{folder.name}.old-{time.time_ns()}")
+    if new.exists():  # left by a crash
+        shutil.rmtree(new)
+    try:
+        with zipfile.ZipFile(archive) as files:
+            if any(not (new / name).resolve().is_relative_to(new.resolve()) for name in files.namelist()):
+                raise DownloadError(f"{archive.name} tries to write outside its folder, so it was not unpacked. "
+                                    "Update Markus, then try again.")
+            _check_space(folder.parent, sum(file.file_size for file in files.infolist()))
+            files.extractall(new)
+        for file in new.rglob("*"):
+            if file.is_file():
+                with open(file, "rb+") as data:
+                    os.fsync(data.fileno())  # a power cut must not leave an engine with holes
+        replaced = folder.exists()
+        if replaced:
+            _patiently(lambda: os.replace(folder, old))
+        try:
+            _patiently(lambda: os.replace(new, folder))
+        except BaseException:
+            if replaced:
+                os.replace(old, folder)
+            raise
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+    if all((folder / file.relative_to(old)).exists() for file in old.rglob("*")):
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def _check_space(folder: Path, needed: int):
