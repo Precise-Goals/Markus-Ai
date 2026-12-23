@@ -221,3 +221,15 @@ def _kill(pid: int):
         engine.wait(5)
     except psutil.Error:
         pass
+
+
+def stop():
+    """This program needs the engine no more. The last program to say so ends it."""
+    with settings.alone("engine"):
+        engine, models, users = _noted()
+        others = [pid for pid in users if pid != os.getpid()]
+        if engine and others:
+            _note(engine, models, others)
+        elif engine:
+            _kill(engine.pid)
+            STATE_FILE.unlink(missing_ok=True)

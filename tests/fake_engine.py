@@ -2,12 +2,16 @@
 
 import json
 import os
+import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if "crash" in sys.argv:
     print("loading model\nerror: out of video memory")
     sys.exit(1)
+
+if "child" in sys.argv:  # the real engine runs each model in a process of its own
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
 
 KEY = f"Bearer {os.environ['LLAMA_API_KEY']}"
 

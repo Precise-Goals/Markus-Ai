@@ -146,7 +146,27 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.connect(), engine)
         self.assertEqual(self.used_by(), [os.getpid()])
 
+    def test_an_engine_that_is_still_starting_is_noted(self):
+        with patch.object(llama_server, "_answers", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.connect()
+        engine = llama_server._noted()[0]
+        llama_server.stop()
+        self.assertFalse(psutil.pid_exists(engine.pid))
+
     def test_a_failed_start_says_why(self):
         self.use("crash")
         with self.assertRaisesRegex(EngineError, "out of video memory.*engine.log"):
             llama_server._start("[tiny]\n")
+
+    def test_the_last_program_ends_the_engine_and_its_models(self):
+        self.use("child")
+        engine = self.connect()
+        family = psutil.Process(engine.pid).children(recursive=True)
+        self.used_by(os.getppid(), os.getpid())
+        llama_server.stop()
+        self.assertTrue(psutil.pid_exists(engine.pid))
+        self.used_by(os.getpid())
+        llama_server.stop()
+        self.assertFalse(psutil.pid_exists(engine.pid))
+        self.assertTrue(family)
+        self.assertEqual(psutil.wait_procs(family, 3)[1], [])
