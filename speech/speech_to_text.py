@@ -39,7 +39,7 @@ from config import (
     VAD_SPEECH_CONT,
     VAD_SPEECH_START,
 )
-from sysutils import tracker
+from sysutils import safe_print, tracker
 
 # ---------------------------------------------------------
 # Dynamic CUDA DLL Setup for Windows
@@ -119,6 +119,7 @@ POST_SPEECH_PAUSE_SEC = float(os.getenv("TURN_PAUSE_SEC", "0.75"))
 BLANK_PAUSE_SEC = 3.0
 MAX_BLANK_PAUSES = 3
 PRE_ROLL_CHUNKS = 10             # ~320 ms pre-speech buffer to catch the very first syllable
+LOST_AFTER_SEC = 2.0             # A working microphone sends about 30 blocks a second
 MIN_SPEECH_DURATION_SEC = 0.30   # Minimum duration to filter short impulse clicks
 
 # Initial prompt to anchor Whisper towards English, Hindi, and Hinglish without foreign hallucination
@@ -146,6 +147,7 @@ class ConversationalSTT:
         on_listening=None,
         on_heard=None,
         on_sleep=None,
+        on_problem=safe_print,
         model_size=MODEL_SIZE,
         device="cuda",
         compute_type="int8_float16",
@@ -153,6 +155,7 @@ class ConversationalSTT:
         self.on_listening = on_listening or (lambda: print("Listening...", flush=True))
         self.on_heard = on_heard or (lambda text: print(f"Heard text: {text}", flush=True))
         self.on_sleep = on_sleep or (lambda: print("[Sleeping... Press any key to listen]", flush=True))
+        self.on_problem = on_problem  # one sentence for the user
         self.model_size = model_size
         self.device = device
         self.compute_type = compute_type
@@ -179,6 +182,7 @@ class ConversationalSTT:
 
         self.kb_listener = None
         self._input_stream = None
+        self._last_block = 0.0
 
     def _init_whisper(self):
         """Initialize Whisper on GPU using int8_float16 or fallback to CPU."""
@@ -274,8 +278,21 @@ class ConversationalSTT:
 
     def _audio_callback(self, indata, frames, time_info, status):
         """Receives raw microphone blocks."""
+        self._last_block = time.monotonic()
         if self.running and not self.muted:
             self.audio_queue.put(indata.copy())
+
+    def _keep_running(self, work):
+        """One failure must not leave the assistant deaf until the next start."""
+        last = ""
+        while self.running:
+            try:
+                work()
+            except Exception as e:
+                if str(e) != last:  # a broken part would fail 30 times a second
+                    last = str(e)
+                    self.on_problem(f"Listening had a problem and goes on: {e}")
+                time.sleep(0.2)
 
     def _transcription_worker(self):
         """Dedicated background transcription thread."""
@@ -336,8 +353,9 @@ class ConversationalSTT:
                 else:
                     # Empty or noise hallucination: unlock and resume listening cleanly
                     self.resume_listening()
-            except Exception:
-                pass
+            except Exception as e:
+                safe_print(f"[Could not transcribe that: {e}]")
+                self.resume_listening()
             finally:
                 self.transcribe_queue.task_done()
 
@@ -449,27 +467,46 @@ class ConversationalSTT:
         self._start_keyboard_listener()
         self.on_listening()
 
-        tx_thread = threading.Thread(target=self._transcription_worker, daemon=True)
+        tx_thread = threading.Thread(target=self._keep_running, args=(self._transcription_worker,), daemon=True)
         tx_thread.start()
 
-        processing_thread = threading.Thread(target=self._process_audio_loop, daemon=True)
+        processing_thread = threading.Thread(target=self._keep_running, args=(self._process_audio_loop,), daemon=True)
         processing_thread.start()
 
         try:
-            self._input_stream = sd.InputStream(
-                samplerate=SAMPLE_RATE,
-                channels=1,
-                dtype="float32",
-                blocksize=CHUNK_SIZE,
-                callback=self._audio_callback,
-            )
-            with self._input_stream:
-                while self.running:
-                    time.sleep(0.1)
+            self._use_microphone()
         except (KeyboardInterrupt, SystemExit):
             pass
         finally:
             self.stop()
+
+    def _use_microphone(self):
+        """Listen until stop(). A microphone that disappears is used again when it is back."""
+        first, reported = True, False
+        while self.running:
+            opened = self._last_block = time.monotonic()
+            try:
+                self._input_stream = sd.InputStream(
+                    samplerate=SAMPLE_RATE,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=CHUNK_SIZE,
+                    callback=self._audio_callback,
+                )
+                with self._input_stream:
+                    while self.running and time.monotonic() - self._last_block < LOST_AFTER_SEC:
+                        time.sleep(0.1)
+            except sd.PortAudioError:
+                if first:
+                    raise
+            first = False
+            if self._last_block > opened:  # it worked for a while
+                reported = False
+            if self.running:
+                if not reported:
+                    self.on_problem("The microphone is gone. I will listen again when it is back.")
+                    reported = True
+                time.sleep(LOST_AFTER_SEC / 2)
 
     def stop(self):
         """Stops the speech pipeline cleanly without atexit errors."""

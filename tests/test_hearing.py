@@ -1,9 +1,11 @@
 import threading
 import time
 import unittest
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 
+from speech import speech_to_text
 from speech.speech_to_text import CHUNK_SIZE, ConversationalSTT
 
 
@@ -37,3 +39,51 @@ class HearingTest(unittest.TestCase):
         ear.audio_queue.put(spoken)
         run_until(ear, ear._process_audio_loop, lambda: ear.speech_chunks)
         np.testing.assert_array_equal(ear.speech_chunks[-1], spoken.flatten())
+
+
+    def test_a_microphone_that_was_unplugged_is_used_again(self):
+        ear = make_ear(on_problem=Mock())
+        plans = ["works for a moment", "error", "error", "works"]
+        opened = []
+
+        def microphone(callback, **options):
+            plan = plans[len(opened)]
+            opened.append(plan)
+            if plan == "error":
+                raise speech_to_text.sd.PortAudioError("no device")
+            time.sleep(0.02)
+            callback(np.zeros((CHUNK_SIZE, 1)), CHUNK_SIZE, None, None)
+            return MagicMock()
+
+        with patch.object(speech_to_text, "sd") as sd, patch.object(speech_to_text, "LOST_AFTER_SEC", 0.2):
+            sd.PortAudioError, sd.InputStream = OSError, microphone
+            run_until(ear, ear._use_microphone, lambda: len(opened) == 4)
+            self.assertEqual(ear.on_problem.call_count, 1)
+            with self.assertRaises(OSError):  # none at all: the caller says so
+                ear.running, plans[0], opened[:] = True, "error", []
+                ear._use_microphone()
+
+    def test_one_failure_of_the_voice_detector_does_not_end_listening(self):
+        ear, answers = make_ear(), [RuntimeError("busy"), np.array([0.99])]
+
+        def detector(audio):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        ear.vad_model = detector
+        for _ in range(2):
+            ear.audio_queue.put(np.full((CHUNK_SIZE, 1), 0.5, dtype=np.float32))
+        run_until(ear, lambda: ear._keep_running(ear._process_audio_loop), lambda: ear.speech_chunks)
+        self.assertTrue(ear.speech_chunks)
+
+    def test_microphone_reopens_after_a_failed_transcription(self):
+        ear = make_ear()
+        ear.model.transcribe.side_effect = RuntimeError("out of memory")
+        self.addCleanup(setattr, ear.model.transcribe, "side_effect", None)
+        ear.muted, ear.state = True, ear.STATE_TRANSCRIBING
+        ear.transcribe_queue.put(np.ones(16000, dtype=np.float32))
+        run_until(ear, ear._transcription_worker, lambda: not ear.muted)
+        self.assertFalse(ear.muted)
+        self.assertEqual(ear.state, ear.STATE_LISTENING)
