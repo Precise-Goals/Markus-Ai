@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -85,3 +87,20 @@ class SettingsTest(unittest.TestCase):
             for key, text, reason in (("flag", "maybe", "on or off"), ("size", "big", "whole number")):
                 with self.assertRaisesRegex(ValueError, reason):
                     settings.parse(key, text)
+
+    def test_window_and_terminal_do_not_undo_each_other(self):
+        settings.load()  # what the open window has in memory
+        subprocess.run(
+            [sys.executable, "-c", "import settings; settings.update(theme='light')"], check=True
+        )
+        settings.update(username="Asha")
+        self.assertEqual(self.saved(), {"theme": "light", "username": "Asha"})
+
+    def test_programs_saving_at_the_same_moment_lose_nothing(self):
+        code = "import settings\nfor n in range(40): settings.update({}); assert {}"
+        programs = [
+            subprocess.Popen([sys.executable, "-c", code.format(change, check)])
+            for change, check in (("username=str(n)", "settings.load()['username'] == str(n)"),
+                                  ("theme=('light', 'dark')[n % 2]", "True"))
+        ]
+        self.assertEqual([program.wait(60) for program in programs], [0, 0])
