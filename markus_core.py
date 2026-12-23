@@ -136,7 +136,7 @@ class MarkusCore:
                     f"{snippets}\n"
                     f"[End Search Results]\n"
                     f"Instruction: Provide a concise, clear 1 to 2 sentence conversational summary "
-                    f"answering Sarthak's search query based on the above search results."
+                    f"answering the question based on the above search results."
                 )
                 safe_print("Markus: ", end="", flush=True)
                 response_tokens = []
