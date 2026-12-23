@@ -23,6 +23,7 @@ class Setting(NamedTuple):
 
 
 SETTINGS = {
+    "username": Setting("", "Your name", longest=40),
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),
     "models_dir": Setting("", "Folder for AI models. Empty uses the standard place", folder=True),
 }

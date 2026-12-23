@@ -19,7 +19,6 @@ Framework: PyQt6 (Offline capable, borderless frameless canvas, live backend int
 import datetime
 import glob
 import hashlib
-import json
 import math
 import os
 import re
@@ -74,9 +73,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from config import ASSETS_DIR, FONTS_DIR, MODELS_DIR, PROJECT_ROOT
-
-PROFILE_FILE = os.path.join(PROJECT_ROOT, "config", "user_profile.json")
+import settings
+from config import ASSETS_DIR, FONTS_DIR, MODELS_DIR
 
 # Required Local Models for Offline JARVIS Pipeline (Cryptographically Verified)
 REQUIRED_MODELS = {
@@ -840,6 +838,7 @@ class OnboardingView(QWidget):
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("Enter your name")
         self.name_input.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.name_input.setMaxLength(settings.SETTINGS["username"].longest)
         self.name_input.setFixedWidth(360)
         self.name_input.returnPressed.connect(self._on_submit)
         layout.addWidget(self.name_input, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -1278,7 +1277,7 @@ class MarkusApp(QWidget):
         self.stack = QStackedWidget(self)
         root_layout.addWidget(self.stack)
 
-        self.username = self._load_profile()
+        self.username = settings.load()["username"]
         missing_models = self._check_missing_models()
 
         if not self.username:
@@ -1319,43 +1318,6 @@ class MarkusApp(QWidget):
         if hasattr(self, "asset_view") and self.asset_view:
             self.asset_view.set_theme(self.is_dark_mode)
 
-    def _load_profile(self) -> Optional[str]:
-        if os.path.exists(PROFILE_FILE):
-            try:
-                with open(PROFILE_FILE, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    return data.get("username")
-            except Exception:
-                pass
-        return None
-
-    def _save_profile(self, name: str):
-        self.username = name
-        data = {
-            "username": name,
-            "created_at": datetime.datetime.now().isoformat(),
-            "client": "Markus-Executable-v2.0",
-        }
-        with open(PROFILE_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-
-        self._seed_rag_identity(name)
-
-    def _seed_rag_identity(self, name: str):
-        try:
-            import chromadb
-
-            client = chromadb.PersistentClient(path=os.path.join(PROJECT_ROOT, "jarvis_memory"))
-            collection = client.get_or_create_collection("markus_user_profile")
-            collection.upsert(
-                ids=["primary_user"],
-                documents=[
-                    f"User {name} is the primary creator, sovereign owner, and commander of Markus."
-                ],
-                metadatas=[{"role": "creator", "username": name}],
-            )
-        except Exception:
-            pass
 
     def _check_missing_models(self) -> List[str]:
         missing = []
@@ -1370,7 +1332,7 @@ class MarkusApp(QWidget):
         return missing
 
     def _on_user_identified(self, username: str):
-        self._save_profile(username)
+        self.username = settings.update(username=username)["username"]
         missing_models = self._check_missing_models()
         if missing_models:
             self.asset_view = AssetVerificationView(self.font_family, missing_models, is_dark_mode=self.is_dark_mode)

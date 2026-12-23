@@ -51,3 +51,15 @@ class DataFolderTest(unittest.TestCase):
         self.assertNotEqual(config._models_dir(), folder)  # it was deleted
         with self.assertRaisesRegex(ValueError, "folder that exists"):
             settings.update(models_dir=folder)
+
+    def test_old_name_is_kept_unless_a_new_one_exists(self):
+        with tempfile.TemporaryDirectory() as old:
+            Path(old, "config").mkdir()
+            Path(old, "config", "user_profile.json").write_text('{"username": "Asha"}')
+            settings.SETTINGS_FILE.unlink(missing_ok=True)
+            config.adopt_old_data(old)
+            self.assertEqual(settings.load()["username"], "Asha")
+            for name in ("Ravi", ""):  # changed, then removed by the user
+                settings.update(username=name)
+                config.adopt_old_data(old)
+                self.assertEqual(settings.load()["username"], name)

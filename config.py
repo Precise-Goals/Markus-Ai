@@ -8,6 +8,7 @@ All settings here apply globally across the entire Markus pipeline.
 You can also override any value using your .env file.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -130,3 +131,9 @@ def adopt_old_data(old_root=None):
                 os.replace(part, new)
     except OSError as e:
         safe_print(f"Older conversations could not be copied, so I will try again at the next start: {e}")
+    if settings.SETTINGS_FILE.exists():
+        return  # a name the user removed must not come back
+    try:
+        settings.update(username=json.loads(Path(old_root, "config", "user_profile.json").read_text("utf-8"))["username"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # no old profile; the window asks for a name
