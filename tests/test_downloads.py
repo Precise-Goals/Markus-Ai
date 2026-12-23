@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import threading
 import unittest
@@ -10,6 +11,7 @@ from Core.downloads import DownloadError, fetch
 from tests import DATA
 
 BODY = bytes(range(256)) * 1200
+SHA256 = hashlib.sha256(BODY).hexdigest()
 
 
 class Server(BaseHTTPRequestHandler):
@@ -166,6 +168,41 @@ class FetchTest(DownloadsTest):
             fetch(self.url, self.dest, len(BODY))
         self.assertEqual(self.part.read_bytes(), BODY[:5000])
 
+    def test_wrong_bytes_never_replace_a_file(self):
+        self.leave_part(b"")
+        self.dest.write_bytes(b"older model")
+        Server.body = BODY[::-1]
+        with self.assertRaisesRegex(DownloadError, "model.gguf arrived damaged, so it was deleted. Try again"):
+            fetch(self.url, self.dest, len(BODY), SHA256)
+        self.assertEqual(self.dest.read_bytes(), b"older model")
+        self.assertFalse(self.part.exists())
+        Server.body = BODY
+        fetch(self.url, self.dest, len(BODY), SHA256)
+        self.assert_only_the_file()
+
+    def test_a_useless_part_is_replaced_in_one_go(self):
+        for part, ranges in ((bytes(5000), [5000, 0]), (bytes(len(BODY)), [0])):  # zeros, as after a power cut
+            with self.subTest(ranges):
+                Server.ranges.clear()
+                self.dest.unlink(missing_ok=True)
+                self.leave_part(part)
+                fetch(self.url, self.dest, len(BODY), SHA256)
+                self.assert_only_the_file()
+                self.assertEqual(Server.ranges, ranges)
+
+    def test_a_useless_part_and_wrong_bytes(self):
+        self.leave_part(bytes(5000))
+        Server.body = BODY[::-1]
+        with self.assertRaisesRegex(DownloadError, "arrived damaged"):
+            fetch(self.url, self.dest, len(BODY), SHA256)
+        self.assertEqual(Server.ranges, [5000, 0])
+
+    def test_a_correct_file_is_not_downloaded_again(self):
+        self.leave_part(b"")
+        self.dest.write_bytes(BODY)
+        fetch(self.url, self.dest, len(BODY), SHA256)
+        self.assertEqual(Server.ranges, [])
+
     def test_a_proxy_that_cannot_be_used(self):
         self.addCleanup(downloads._client.cache_clear)
         for proxy in ("socks5://127.0.0.1:9", "ftp://127.0.0.1:9", "http://127.0.0.1:port"):
@@ -204,7 +241,7 @@ class FetchTest(DownloadsTest):
 
         def run():
             try:
-                fetch(self.url, self.dest, len(BODY))
+                fetch(self.url, self.dest, len(BODY), SHA256)
             except Exception as e:
                 errors.append(e)
 

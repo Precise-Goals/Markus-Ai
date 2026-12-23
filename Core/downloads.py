@@ -1,5 +1,6 @@
 """Download what Markus needs, without ever leaving a broken file behind."""
 
+import hashlib
 import msvcrt
 import os
 import time
@@ -19,11 +20,11 @@ class DownloadError(Exception):
     """The download did not finish. The message is a sentence for the user."""
 
 
-def fetch(url: str, dest: Path, size: int = 0,
+def fetch(url: str, dest: Path, size: int = 0, sha256: str = "",
           on_progress=lambda done, total: None, cancelled=lambda: False) -> None:
-    """Download url to dest, which appears only when it is complete.
+    """Download url to dest, which appears only when it is complete and correct.
 
-    A file that is already there is kept. "<dest>.part" holds an unfinished
+    A correct file that is already there is kept. "<dest>.part" holds an unfinished
     download, and the next call continues it. total is 0 while it is unknown.
     """
     part = dest.with_name(dest.name + ".part")
@@ -33,10 +34,17 @@ def fetch(url: str, dest: Path, size: int = 0,
         on_progress(_size(part), size)  # what the other program has so far
 
     with _alone(dest, wait):
-        if dest.exists():
+        if dest.exists() and _correct(dest, size, sha256):
             return
-        _download(url, part, size, on_progress, cancelled)
-        _patiently(lambda: os.replace(part, dest))
+        # An old part may be damaged or belong to another version, so that is no reason to give up.
+        for continued in (_size(part) > 0, False):
+            _download(url, part, size, on_progress, cancelled)
+            if _correct(part, size, sha256):
+                return _patiently(lambda: os.replace(part, dest))
+            part.unlink()
+            if not continued:
+                raise DownloadError(f"{dest.name} arrived damaged, so it was deleted. Try again. If this happens "
+                                    "again, update Markus.")
 
 
 def _download(url: str, part: Path, size: int, on_progress, cancelled):
@@ -82,7 +90,18 @@ def _receive(url: str, part: Path, size: int, on_progress, cancelled):
                 if time.monotonic() - shown > 0.1:
                     shown = time.monotonic()
                     on_progress(done, total)
+            file.flush()
+            os.fsync(file.fileno())  # a power cut must not leave a complete-looking file with holes
     on_progress(done, total)
+
+
+def _correct(file: Path, size: int, sha256: str) -> bool:
+    if size and _size(file) != size:
+        return False
+    if not sha256:
+        return True
+    with open(file, "rb") as data:
+        return hashlib.file_digest(data, "sha256").hexdigest() == sha256
 
 
 @cache
