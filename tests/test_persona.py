@@ -2,7 +2,7 @@ import re
 import unittest
 
 import settings
-from features.persona import MOOD_RULE, MOODS, PERSONAS, system_prompt
+from features.persona import MOOD_RULE, MOODS, PERSONAS, forget, remember, system_prompt
 
 
 def prompt(**changes):
@@ -44,3 +44,19 @@ class PersonaTest(unittest.TestCase):
 
     def test_the_model_is_told_about_every_mood(self):
         self.assertEqual({f"[{mood}]" for mood in MOODS}, set(re.findall(r"\[\w+\]", MOOD_RULE)))
+
+    def test_remember_and_forget(self):
+        remember("Likes  green tea")
+        remember("likes green TEA")
+        remember("Has a sister")
+        self.assertEqual(settings.load()["facts"], ["Likes green tea", "Has a sister"])
+        self.assertEqual(forget(1), "Likes green tea")
+        self.assertEqual(settings.load()["facts"], ["Has a sister"])
+        for bad in (0, 2, -1):
+            with self.assertRaisesRegex(ValueError, "no fact number"):
+                forget(bad)
+
+    def test_the_list_has_a_limit(self):
+        settings.update(facts=[f"fact {n}" for n in range(20)])
+        with self.assertRaisesRegex(ValueError, "at most 20"):
+            remember("one more")

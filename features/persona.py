@@ -1,5 +1,7 @@
 """Who the assistant is, and what it knows about the user."""
 
+import settings
+
 PERSONAS = {
     "partner": "You are a loyal right-hand partner and friend: warm, quietly confident and direct.",
     "cheerful": "You are bubbly and upbeat. You celebrate good news and lift the mood.",
@@ -40,3 +42,24 @@ def system_prompt(s: dict) -> str:
         lines.append(f'Facts about {user}, who is talking to you now. Say "you" to {user}:')
         lines += [f"- {fact}" for fact in s["facts"]]
     return "\n".join(lines)
+
+
+def remember(fact: str) -> str:
+    """Keep a fact about the user for every future conversation."""
+    fact = " ".join(fact.split())
+    if not fact:
+        raise ValueError("There is nothing to remember.")
+    facts = settings.load()["facts"]
+    if fact.lower() not in (known.lower() for known in facts):
+        settings.update(facts=facts + [fact])
+    return fact
+
+
+def forget(number: int) -> str:
+    """Remove a fact by its number in the list, starting at 1."""
+    facts = settings.load()["facts"]
+    if not 1 <= number <= len(facts):
+        raise ValueError(f"There is no fact number {number}.")
+    fact = facts.pop(number - 1)
+    settings.update(facts=facts)
+    return fact
