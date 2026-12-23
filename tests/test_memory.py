@@ -94,5 +94,25 @@ class MemoryTest(unittest.TestCase):
         erasing.join()
         self.assertEqual(self.memory.count(), 0)
 
+    def test_starts_without_internet(self):
+        class NoInternet(LettersAsMeaning):
+            def __call__(self, texts):
+                raise OSError("no connection")
+
+        memory = MarkusMemory(tempfile.mkdtemp(dir=DATA), NoInternet())
+        self.assertIn("no connection", memory.problem)
+        self.assertEqual(memory.retrieve_context("anything"), "")
+
     def everything_on_disk(self):
         return b"".join(path.read_bytes() for path in Path(DATA).rglob("*") if path.is_file())
+
+    def test_a_new_readme_replaces_the_old_one(self):
+        readme = Path(self.folder, "readme.md")
+        readme.write_text("# Markus\nA friendly helper for you.\n\n## Speed\nIt runs on a purple engine today.")
+        self.memory.seed_self_awareness(str(readme))
+        self.assertIn("purple engine", self.memory.retrieve_context("engine"))
+        readme.write_text("# Markus\nA friendly helper for you.\n\n## Speed\n<img src='x'>It runs on a green engine today.")
+        self.memory.seed_self_awareness(str(readme))
+        context = self.memory.retrieve_context("engine")
+        self.assertIn("\nIt runs on a green engine", context)
+        self.assertNotIn("purple", context)

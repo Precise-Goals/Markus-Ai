@@ -4,29 +4,29 @@ Module 3: The Memory Vault (RAG & Personalization)
 Implements a local dual-bank vector database using ChromaDB:
   - Bank 1 (Static Memory): Local documents & domain knowledge (CPU-bound all-MiniLM-L6-v2 embeddings).
   - Bank 2 (Dynamic Continuous Memory): Interaction log tracker & preference matrix.
-At the end of every exchange, a background thread writes an append-only log entry
-to data/interaction_log.jsonl and updates the preference matrix.
+At the end of every exchange, a background thread adds it to interaction_log.jsonl
+and to the database.
 """
 
 import json
 import os
+import re
 import sqlite3
 import struct
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 import chromadb
 from chromadb.config import Settings
 from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 
 import settings
-from config import PROJECT_ROOT, DATA_DIR
+from config import DATA_DIR, RESOURCE_DIR
 from sysutils.terminal import safe_print
 
 CHROMA_DIR = os.path.join(DATA_DIR, "chroma_db")
 INTERACTION_LOG = os.path.join(DATA_DIR, "interaction_log.jsonl")
-PREFERENCES_FILE = os.path.join(DATA_DIR, "user_preferences.json")
 
 
 
@@ -61,82 +61,33 @@ class MarkusMemory:
             metadata={"description": "Long-term episodic user memory"},
         )
 
-        self.user_profile = self._load_profile()
         self._log_lock = threading.Lock()
 
-        # Seed Self-Awareness from README.md & System Specification
-        self.seed_self_awareness()
+        self.problem = ""  # why nothing can be recalled or added
+        try:
+            embedding(["hello"])  # the first use ever downloads a small model
+            self.seed_self_awareness()
+        except Exception as e:
+            self.problem = f"I can't use my memory of past conversations until the next start ({e})."
 
     def seed_self_awareness(self, readme_path: Optional[str] = None):
-        """
-        Indexes README.md and system architecture into the Static Knowledge Bank,
-        making Markus fully self-aware of his identity, creator Sarthak, 4GB VRAM limits, and modules.
-        """
-        import re
-        import shutil
-
-        path = readme_path or os.path.join(PROJECT_ROOT, "README.md")
-        if not os.path.exists(path):
+        """Let the assistant answer questions about itself from the README."""
+        try:
+            with open(readme_path or os.path.join(RESOURCE_DIR, "README.md"), encoding="utf-8") as f:
+                readme = f.read()
+        except OSError:
             return
-
-        # Ensure a copy exists in data/ dataset directory
-        dataset_copy = os.path.join(DATA_DIR, "dataset_readme.md")
-        try:
-            shutil.copyfile(path, dataset_copy)
-        except Exception:
-            pass
-
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                content = f.read()
-
-            # Split by markdown headers
-            sections = re.split(r"\n(?=##\s+)", content)
-            for i, section in enumerate(sections):
-                sec_text = section.strip()
-                if not sec_text or len(sec_text) < 30:
-                    continue
-                header_match = re.match(r"^#+\s+(.+)", sec_text)
-                title = header_match.group(1).strip() if header_match else f"section_{i}"
-                doc_id = f"self_aware_{i}_{re.sub(r'\W+', '_', title.lower())[:30]}"
-                self.static_bank.upsert(
-                    ids=[doc_id],
-                    documents=[sec_text],
-                    metadatas=[{"source": "README.md", "topic": title}],
-                )
-        except Exception:
-            pass
-
-    def _load_profile(self) -> Dict[str, Any]:
-        """Load user preferences matrix."""
-        if os.path.exists(PREFERENCES_FILE):
-            try:
-                with open(PREFERENCES_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
-        return {
-            "creator": "Sarthak",
-            "preferred_tone": "sharp, loyal, conversational",
-            "hardware": "NVIDIA GTX 1650 Ti (4GB VRAM ceiling)",
-            "languages": ["English", "Hindi", "Hinglish"],
-            "learned_preferences": {},
-        }
-
-    def _save_profile(self):
-        """Save user preferences matrix to disk."""
-        try:
-            with open(PREFERENCES_FILE, "w", encoding="utf-8") as f:
-                json.dump(self.user_profile, f, indent=2)
-        except Exception:
-            pass
-
-    def index_static_document(self, doc_id: str, content: str, metadata: Optional[Dict[str, Any]] = None):
-        """Add or update an entry in the static knowledge bank."""
-        self.static_bank.upsert(
-            ids=[doc_id],
-            documents=[content],
-            metadatas=[metadata or {"source": "manual_entry"}],
+        readme = re.sub(r"!\[[^\]]*\]\([^)]*\)|<[^>]+>", "", readme)  # pictures and HTML
+        sections = [part.strip() for part in re.split(r"\n(?=##\s+)", readme) if len(part.strip()) >= 30]
+        known = self.static_bank.get(where={"source": "README.md"})
+        if not sections or sorted(known["documents"]) == sorted(sections):
+            return
+        if known["ids"]:
+            self.static_bank.delete(ids=known["ids"])
+        self.static_bank.add(
+            ids=[f"readme_{i}" for i in range(len(sections))],
+            documents=sections,
+            metadatas=[{"source": "README.md"}] * len(sections),
         )
 
     def retrieve_context(self, query: str, top_k: int = 3) -> str:
@@ -144,7 +95,7 @@ class MarkusMemory:
         Dual-bank search: retrieves relevant records from both static knowledge
         and dynamic personal memory to inject into LLM reasoning context.
         """
-        if not settings.load()["memory"]:
+        if self.problem or not settings.load()["memory"]:
             return ""
         results_text = []
 
@@ -180,7 +131,7 @@ class MarkusMemory:
         Spawns non-blocking background worker to write transaction log
         and update user preferences matrix.
         """
-        if not settings.load()["memory"]:
+        if self.problem or not settings.load()["memory"]:
             return
         worker = threading.Thread(
             target=self._log_transaction_worker,
