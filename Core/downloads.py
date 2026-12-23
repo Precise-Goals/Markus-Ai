@@ -1,8 +1,10 @@
 """Download what Markus needs, without ever leaving a broken file behind."""
 
+import errno
 import hashlib
 import msvcrt
 import os
+import shutil
 import time
 from contextlib import contextmanager, suppress
 from functools import cache
@@ -38,6 +40,7 @@ def fetch(url: str, dest: Path, size: int = 0, sha256: str = "",
             return
         # An old part may be damaged or belong to another version, so that is no reason to give up.
         for continued in (_size(part) > 0, False):
+            _check_space(dest.parent, size - _size(part))
             _download(url, part, size, on_progress, cancelled)
             if _correct(part, size, sha256):
                 return _patiently(lambda: os.replace(part, dest))
@@ -93,6 +96,14 @@ def _receive(url: str, part: Path, size: int, on_progress, cancelled):
             file.flush()
             os.fsync(file.fileno())  # a power cut must not leave a complete-looking file with holes
     on_progress(done, total)
+
+
+def _check_space(folder: Path, needed: int):
+    needed = int(needed * 1.1)  # Windows needs some room as well
+    free = shutil.disk_usage(folder).free
+    if free < needed:
+        raise DownloadError(f"This needs {needed / 1e6:,.0f} MB of free space in {folder}, but only "
+                            f"{free / 1e6:,.0f} MB are free. Free some space, then try again.")
 
 
 def _correct(file: Path, size: int, sha256: str) -> bool:
@@ -176,5 +187,7 @@ def _explained(folder: Path):
     try:
         yield
     except OSError as e:
+        if e.errno == errno.ENOSPC:
+            raise DownloadError(f"The disk is full. Free some space for {folder}, then try again.") from e
         raise DownloadError(f"Markus cannot write to {folder} ({e.strerror}). Close other programs that use "
                             "this folder, check that you may change it, then try again.") from e

@@ -4,7 +4,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from Core import downloads
 from Core.downloads import DownloadError, fetch
@@ -235,6 +235,22 @@ class FetchTest(DownloadsTest):
             with self.assertRaisesRegex(DownloadError, "cannot write to .*Access is denied.*try again"):
                 fetch(self.url, self.dest)
         self.assertEqual(self.part.read_bytes(), BODY)  # the next try only has to move it
+
+    def test_too_little_space_is_noticed_before_the_download(self):
+        self.leave_part(BODY[:7200])
+        with patch.object(downloads.shutil, "disk_usage", return_value=Mock(free=331_000)):
+            with self.assertRaisesRegex(DownloadError, "needs 330 MB .* only 0 MB are free. Free some space"):
+                fetch(self.url, self.dest, 300_007_200)
+            self.assertEqual(Server.ranges, [])
+            fetch(self.url, self.dest, len(BODY))  # only the rest has to fit
+        self.assert_only_the_file()
+
+    def test_a_disk_that_fills_up_meanwhile(self):
+        self.leave_part(BODY[:5000])
+        with patch.object(downloads.os, "fsync", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(DownloadError, "The disk is full. Free some space"):
+                fetch(self.url, self.dest)
+        self.assertTrue(self.part.exists())
 
     def test_two_programs_share_one_download(self):
         errors = []
