@@ -12,6 +12,8 @@ import os
 import sys
 from dotenv import load_dotenv
 
+from settings import DATA_ROOT
+
 # Frozen-aware PROJECT_ROOT (PyInstaller standalone executable support)
 if getattr(sys, "frozen", False):
     PROJECT_ROOT = os.path.dirname(sys.executable)
@@ -20,8 +22,7 @@ else:
 
 MODELS_DIR = os.path.join(PROJECT_ROOT, "models")
 CONFIG_DIR = os.path.join(PROJECT_ROOT, "config")
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")
-MEMORY_DIR = os.path.join(PROJECT_ROOT, "jarvis_memory")
+DATA_DIR = str(DATA_ROOT)
 
 # Load environment variables from .env if present
 load_dotenv(os.path.join(PROJECT_ROOT, ".env"))

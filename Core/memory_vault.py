@@ -21,7 +21,6 @@ CHROMA_DIR = os.path.join(DATA_DIR, "chroma_db")
 INTERACTION_LOG = os.path.join(DATA_DIR, "interaction_log.jsonl")
 PREFERENCES_FILE = os.path.join(DATA_DIR, "user_preferences.json")
 
-os.makedirs(CHROMA_DIR, exist_ok=True)
 
 
 class MarkusMemory:
@@ -32,6 +31,7 @@ class MarkusMemory:
 
     def __init__(self, persist_dir: str = CHROMA_DIR):
         self.persist_dir = persist_dir
+        os.makedirs(DATA_DIR, exist_ok=True)
 
         # Initialize local persistent ChromaDB client (loopback isolated)
         self.client = chromadb.PersistentClient(
