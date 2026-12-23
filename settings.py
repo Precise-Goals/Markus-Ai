@@ -13,11 +13,35 @@ SETTINGS_FILE = DATA_ROOT / "settings.json"
 class Setting(NamedTuple):
     default: Any
     help: str
+    choices: tuple = ()
+    longest: int = 0  # characters, for a text or each text in a list
+    most: int = 0  # entries in a list
 
 
 SETTINGS = {
-    "theme": Setting("dark", "Window colors"),
+    "theme": Setting("dark", "Window colors", choices=("dark", "light")),
 }
+
+KINDS = {str: "text", bool: "on or off", int: "a whole number", list: "a list", dict: "a table"}
+
+
+def check(key: str, value: Any) -> Any:
+    """Return the value ready to save, or raise ValueError with a readable reason."""
+    if key not in SETTINGS:
+        raise ValueError(f"There is no setting called {key}.")
+    rule = SETTINGS[key]
+    if type(value) is not type(rule.default):
+        raise ValueError(f"{key} must be {KINDS[type(rule.default)]}.")
+    if isinstance(value, str):
+        value = " ".join(value.split())
+    if rule.choices and value not in rule.choices:
+        raise ValueError(f"{key} must be one of: {', '.join(map(str, rule.choices))}.")
+    texts = value if isinstance(value, list) else [value]
+    if rule.longest and any(not isinstance(t, str) or len(t) > rule.longest for t in texts):
+        raise ValueError(f"{key} can be at most {rule.longest} characters long.")
+    if rule.most and len(value) > rule.most:
+        raise ValueError(f"{key} can hold at most {rule.most} entries.")
+    return value
 
 
 def _read() -> dict:
@@ -33,12 +57,19 @@ def _write(saved: dict):
 
 
 def load() -> dict:
-    """Every setting: what the user chose, or its default."""
-    return {**{key: copy.deepcopy(rule.default) for key, rule in SETTINGS.items()}, **_read()}
+    """Every setting: what the user chose, or its default when that is not valid."""
+    saved, result = _read(), {}
+    for key, rule in SETTINGS.items():
+        try:
+            result[key] = check(key, saved[key])
+        except (KeyError, ValueError):
+            result[key] = copy.deepcopy(rule.default)
+    return result
 
 
 def update(**changes) -> dict:
     """Save only these settings. The file is read again first, so the window and
     the terminal do not undo each other's changes."""
-    _write({**_read(), **changes})
+    checked = {key: check(key, value) for key, value in changes.items()}
+    _write({**_read(), **checked})
     return load()

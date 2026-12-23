@@ -27,3 +27,14 @@ class SettingsTest(unittest.TestCase):
         self.write('{"from_the_future": 1}')
         settings.update(theme="light")
         self.assertEqual(self.saved(), {"from_the_future": 1, "theme": "light"})
+
+    def test_invalid_changes_are_refused_and_nothing_is_saved(self):
+        with self.assertRaisesRegex(ValueError, "one of: dark, light"):
+            settings.update(theme="purple")
+        with self.assertRaisesRegex(ValueError, "no setting called nope"):
+            settings.update(theme="light", nope=1)
+        self.assertFalse(settings.SETTINGS_FILE.exists())
+
+    def test_an_invalid_value_in_the_file_falls_back(self):
+        self.write('{"theme": 7}')
+        self.assertEqual(settings.load()["theme"], "dark")
