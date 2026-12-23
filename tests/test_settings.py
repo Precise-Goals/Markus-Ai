@@ -40,6 +40,7 @@ class SettingsTest(unittest.TestCase):
     def test_an_invalid_value_in_the_file_falls_back(self):
         self.write('{"theme": 7}')
         self.assertEqual(settings.load()["theme"], "dark")
+        self.assertIn("theme must be", settings.problem())
 
     def test_a_failed_save_keeps_the_old_file(self):
         settings.update(theme="light")
@@ -59,3 +60,18 @@ class SettingsTest(unittest.TestCase):
         with patch("os.replace", busy_once):
             settings.update(theme="light")
         self.assertEqual((len(tries), settings.load()["theme"]), (2, "light"))
+
+    def test_a_damaged_file_is_kept_aside_when_something_is_saved(self):
+        for damage in ('{"theme": "li', '["not", "settings"]'):
+            self.write(damage)
+            self.assertEqual(settings.load()["theme"], "dark")
+            self.assertIn("damaged", settings.problem())
+            self.assertEqual(settings.SETTINGS_FILE.read_text("utf-8"), damage)  # an editor may still be saving
+            settings.update(theme="light")
+            self.assertEqual((settings.DATA_ROOT / "settings.json.bad").read_text("utf-8"), damage)
+            self.assertEqual((settings.problem(), self.saved()), ("", {"theme": "light"}))
+
+    def test_a_file_saved_by_notepad_works(self):
+        settings.DATA_ROOT.mkdir(parents=True, exist_ok=True)
+        settings.SETTINGS_FILE.write_text('{"theme": "light"}', "utf-8-sig")
+        self.assertEqual(settings.load()["theme"], "light")

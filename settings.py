@@ -5,7 +5,7 @@ import json
 import msvcrt
 import os
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -48,10 +48,29 @@ def check(key: str, value: Any) -> Any:
 
 
 def _read() -> dict:
+    """What the file holds. Raises ValueError when it is damaged."""
     try:
-        return json.loads(_patiently(lambda: SETTINGS_FILE.read_text("utf-8")))
+        saved = json.loads(_patiently(lambda: SETTINGS_FILE.read_text("utf-8-sig")))
     except FileNotFoundError:
         return {}
+    if not isinstance(saved, dict):
+        raise ValueError("it is not a table of settings")
+    return saved
+
+
+def problem() -> str:
+    """One sentence when an edit by hand went wrong, else nothing."""
+    try:
+        saved = _read()
+    except ValueError as e:
+        return f"The standard settings are used, because {SETTINGS_FILE} is damaged: {e}."
+    wrong = []
+    for key in SETTINGS.keys() & saved.keys():
+        try:
+            check(key, saved[key])
+        except ValueError as e:
+            wrong.append(str(e))
+    return f"Not everything in {SETTINGS_FILE} can be used. {' '.join(sorted(wrong))}" if wrong else ""
 
 
 def _patiently(action):
@@ -93,13 +112,26 @@ def _write(saved: dict):
 
 def load() -> dict:
     """Every setting: what the user chose, or its default when that is not valid."""
-    saved, result = _read(), {}
-    for key, rule in SETTINGS.items():
-        try:
-            result[key] = check(key, saved[key])
-        except (KeyError, ValueError):
-            result[key] = copy.deepcopy(rule.default)
-    return result
+    try:
+        saved = _read()
+    except ValueError:  # maybe an editor is saving it right now, so the file is left alone
+        saved = {}
+    return {key: _usable(key, saved.get(key)) for key in SETTINGS}
+
+
+def _usable(key: str, value: Any) -> Any:
+    with suppress(ValueError):
+        return check(key, value)
+    good = copy.deepcopy(SETTINGS[key].default)
+    if type(value) is type(good) is list:  # one bad entry must not take the others with it
+        for entry in value:
+            with suppress(ValueError):
+                good = check(key, [*good, entry])
+    elif type(value) is type(good) is dict:
+        for name, entry in value.items():
+            with suppress(ValueError):
+                good = check(key, {**good, name: entry})
+    return good
 
 
 def update(**changes) -> dict:
@@ -107,5 +139,10 @@ def update(**changes) -> dict:
     the terminal do not undo each other's changes."""
     checked = {key: check(key, value) for key, value in changes.items()}
     with alone("settings"):
-        _write({**_read(), **checked})
+        try:
+            saved = _read()
+        except ValueError:
+            _patiently(lambda: os.replace(SETTINGS_FILE, SETTINGS_FILE.with_suffix(".json.bad")))
+            saved = {}
+        _write({**saved, **checked})
     return load()
