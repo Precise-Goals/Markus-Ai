@@ -29,6 +29,7 @@ SETTINGS = {
     "persona": Setting("partner", "How the assistant behaves",
                        choices=("partner", "cheerful", "calm", "professional", "witty")),
     "persona_notes": Setting("", "Extra wishes for the persona, in your own words", longest=300),
+    "memory": Setting(True, "Remember past conversations"),
     "facts": Setting([], "What the assistant always remembers about you", longest=160, most=20),
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),
     "models_dir": Setting("", "Folder for AI models. Empty uses the standard place", folder=True),

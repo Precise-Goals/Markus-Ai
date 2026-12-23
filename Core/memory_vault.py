@@ -15,7 +15,9 @@ import time
 from typing import Any, Dict, List, Optional
 import chromadb
 from chromadb.config import Settings
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 
+import settings
 from config import PROJECT_ROOT, DATA_DIR
 CHROMA_DIR = os.path.join(DATA_DIR, "chroma_db")
 INTERACTION_LOG = os.path.join(DATA_DIR, "interaction_log.jsonl")
@@ -29,7 +31,8 @@ class MarkusMemory:
     All embedding computations execute strictly on CPU to preserve GTX 1650 Ti VRAM.
     """
 
-    def __init__(self, persist_dir: str = CHROMA_DIR):
+    def __init__(self, persist_dir: str = CHROMA_DIR, embedding=None):
+        embedding = embedding or DefaultEmbeddingFunction()
         self.persist_dir = persist_dir
         os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -42,12 +45,14 @@ class MarkusMemory:
         # Bank 1: Static Knowledge Collection (Docs, Specs, Technical Reference)
         self.static_bank = self.client.get_or_create_collection(
             name="markus_static_knowledge",
+            embedding_function=embedding,
             metadata={"description": "Static parsed reference index"},
         )
 
         # Bank 2: Dynamic Context & Conversation History Collection
         self.dynamic_bank = self.client.get_or_create_collection(
             name="markus_dynamic_memory",
+            embedding_function=embedding,
             metadata={"description": "Long-term episodic user memory"},
         )
 
@@ -134,6 +139,8 @@ class MarkusMemory:
         Dual-bank search: retrieves relevant records from both static knowledge
         and dynamic personal memory to inject into LLM reasoning context.
         """
+        if not settings.load()["memory"]:
+            return ""
         results_text = []
 
         try:
@@ -168,6 +175,8 @@ class MarkusMemory:
         Spawns non-blocking background worker to write transaction log
         and update user preferences matrix.
         """
+        if not settings.load()["memory"]:
+            return
         worker = threading.Thread(
             target=self._log_transaction_worker,
             args=(user_query, assistant_response),
