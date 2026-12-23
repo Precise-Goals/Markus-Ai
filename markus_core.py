@@ -18,8 +18,6 @@ Modules:
 ================================================================================
 """
 
-import asyncio
-import sys
 import threading
 import time
 from typing import Optional
@@ -153,14 +151,12 @@ class MarkusCore:
                         f"Search result inquiry: {search_target}",
                         memory_context=search_context,
                     ):
-                        sys.stdout.buffer.write(token.encode("utf-8"))
-                        sys.stdout.buffer.flush()
+                        safe_print(token, end="")
                         response_tokens.append(token)
                         yield token
 
                 self.voice.stream_and_play(search_token_stream())
-                sys.stdout.buffer.write(b"\n")
-                sys.stdout.buffer.flush()
+                safe_print("")
 
                 full_response = "".join(response_tokens).strip()
                 if full_response:
@@ -178,15 +174,13 @@ class MarkusCore:
             def token_stream_tee():
                 """Feeds tokens to stdout and TTS generator simultaneously."""
                 for token in self.brain.stream_cleaned_tokens(clean_transcript, memory_context=rag_context):
-                    sys.stdout.buffer.write(token.encode("utf-8"))
-                    sys.stdout.buffer.flush()
+                    safe_print(token, end="")
                     response_tokens.append(token)
                     yield token
 
             # 4. Zero-Latency Voice Streaming
             self.voice.stream_and_play(token_stream_tee())
-            sys.stdout.buffer.write(b"\n")
-            sys.stdout.buffer.flush()
+            safe_print("")
 
             full_response = "".join(response_tokens).strip()
 
