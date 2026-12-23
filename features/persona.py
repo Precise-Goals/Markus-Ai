@@ -29,4 +29,7 @@ def system_prompt(s: dict) -> str:
     ]
     if s["persona_notes"]:
         lines.append(f"{user} also wants this from you: {s['persona_notes']}")
+    if s["facts"]:
+        lines.append(f'Facts about {user}, who is talking to you now. Say "you" to {user}:')
+        lines += [f"- {fact}" for fact in s["facts"]]
     return "\n".join(lines)

@@ -29,6 +29,7 @@ SETTINGS = {
     "persona": Setting("partner", "How the assistant behaves",
                        choices=("partner", "cheerful", "calm", "professional", "witty")),
     "persona_notes": Setting("", "Extra wishes for the persona, in your own words", longest=300),
+    "facts": Setting([], "What the assistant always remembers about you", longest=160, most=20),
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),
     "models_dir": Setting("", "Folder for AI models. Empty uses the standard place", folder=True),
 }
@@ -49,6 +50,11 @@ def check(key: str, value: Any) -> Any:
             raise ValueError(f"{key} must be the full path of a folder that exists.")
     elif isinstance(value, str):
         value = " ".join(value.split())
+    elif isinstance(value, list):
+        if not all(isinstance(entry, str) for entry in value):
+            raise ValueError(f"{key} must be a list of texts.")
+        # One line each: a line break could pass for a new rule in the model's instructions.
+        value = [line for entry in value if (line := " ".join(entry.splitlines()).strip())]
     if rule.choices and value not in rule.choices:
         raise ValueError(f"{key} must be one of: {', '.join(map(str, rule.choices))}.")
     if key == "ai_name" and not value:

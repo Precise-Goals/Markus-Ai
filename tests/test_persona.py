@@ -37,3 +37,6 @@ class PersonaTest(unittest.TestCase):
     def test_notes(self):
         self.assertIn("wants this from you: Call me captain.", prompt(persona_notes="Call me captain."))
         self.assertNotIn("wants this", prompt())
+
+    def test_facts(self):
+        self.assertTrue(prompt(facts=["Likes tea", "Has a sister"]).endswith("- Likes tea\n- Has a sister"))
