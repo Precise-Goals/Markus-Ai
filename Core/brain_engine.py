@@ -26,14 +26,31 @@ class MarkusBrain:
 
     def __init__(self):
         self._client = httpx.Client(timeout=httpx.Timeout(180, connect=5))
+        self.turns = []  # what was said and answered, oldest first
         self._closed = False
 
     def answer(self, text: str, context: str = "", on_mood=lambda mood: None) -> Generator[str, None, None]:
         """Stream the answer. `context` is background the model may use."""
-        yield from self._without_mood(self._stream([
+        pieces = self._stream([
             {"role": "system", "content": f"{system_prompt(settings.load())}\n{MOOD_RULE}\n{context}".strip()},
+            *(message for turn in self.turns for message in turn),
             {"role": "user", "content": f"{text}\n{language_note(text)}"},
-        ], grammar=SPOKEN), on_mood)
+        ], grammar=SPOKEN)
+        said = []
+        try:
+            for piece in self._without_mood(pieces, on_mood):
+                said.append(piece)
+                yield piece
+        finally:  # also when the user interrupts, so that "go on" makes sense
+            if said:
+                self.note(text, "".join(said))
+        if not said:
+            raise NoAnswer("The AI model gave no answer. Please try again.")
+
+    def note(self, text: str, answer: str):
+        """Keep a finished exchange for the questions that follow."""
+        self.turns = [*self.turns[-5:],
+                      ({"role": "user", "content": text}, {"role": "assistant", "content": answer})]
 
     @staticmethod
     def _without_mood(pieces, on_mood) -> Generator[str, None, None]:

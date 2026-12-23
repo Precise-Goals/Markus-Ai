@@ -29,8 +29,9 @@ class BrainTest(unittest.TestCase):
 
     def sent(self, text="hello", context=""):
         """The messages the model would get."""
-        with patch.object(self.brain, "_stream", return_value=iter(())) as stream:
+        with patch.object(self.brain, "_stream", return_value=iter(["[neutral] ", "Yes."])) as stream:
             list(self.brain.answer(text, context))
+            self.brain.turns.pop()
         return stream.call_args.args[0]
 
     def test_streams_the_answer(self):
@@ -52,10 +53,12 @@ class BrainTest(unittest.TestCase):
         self.assertIn("Hindi, written in Latin letters", self.sent("Kahani sunao!")[-1]["content"])
         for english in ("Tell me a joke.", "What is the main reason?", "He is a mere child, go to him"):
             self.assertIn("in English", self.sent(english)[-1]["content"])
+        list(self.brain.answer("hello"))
+        self.assertEqual(self.brain.turns[-1][0]["content"], "hello")  # the note is not kept
 
     def test_problems_are_not_silent(self):
         for said, reason in (("fail", "out of video memory"), ("break", "out of video memory"),
-                             ("nothing", "gave no answer")):
+                             ("nothing", "gave no answer"), ("only a mood", "gave no answer")):
             with self.assertRaisesRegex(EngineError, reason):
                 list(self.brain.answer(said))
 
@@ -110,6 +113,12 @@ class BrainTest(unittest.TestCase):
         thinking.join(5)
         self.assertEqual((len(problems), llama_server.STATE_FILE.exists()), (1, False))
 
+    def test_an_interrupted_answer_is_remembered(self):
+        answer = self.brain.answer("hello")
+        next(answer)
+        answer.close()
+        self.assertEqual(self.brain.turns[-1][1]["content"], "Hi ")
+
     def test_every_mood_is_allowed(self):
         for mood in MOODS:
             self.assertIn(f'"{mood}"', SPOKEN)
@@ -121,3 +130,12 @@ class BrainTest(unittest.TestCase):
             moods = []
             self.assertEqual("".join(self.brain._without_mood(iter(text), moods.append)), words)
             self.assertEqual(moods, mood)
+
+    def test_follow_up_questions_have_context(self):
+        for number in range(8):
+            self.brain.note(f"question {number}", f"answer {number}")
+        messages = self.sent("and then?")
+        self.assertEqual([m["role"] for m in messages], ["system", *["user", "assistant"] * 6, "user"])
+        self.assertEqual(messages[1]["content"], "question 2")
+        list(self.brain.answer("hello"))
+        self.assertEqual(self.brain.turns[-1][1]["content"], "Hi there.")
