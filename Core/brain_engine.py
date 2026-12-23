@@ -9,6 +9,7 @@ import httpx
 import settings
 from Core import llama_server
 from Core.llama_server import EngineError
+from Core.tools import CHOICE, choice_messages, read_choice
 from features.persona import MOOD_RULE, MOODS, language_note, system_prompt
 
 
@@ -49,7 +50,7 @@ class MarkusBrain:
 
     def answer(self, text: str, context: str = "", on_mood=lambda mood: None) -> Generator[str, None, None]:
         """Stream the answer. `context` is background the model may use."""
-        pieces = self._stream(self._messages(text, context), grammar=SPOKEN)
+        pieces = self._stream(self._messages(text, context), grammar=SPOKEN, id_slot=0)
         said = []
         try:
             for piece in self._without_mood(pieces, on_mood):
@@ -60,6 +61,12 @@ class MarkusBrain:
                 self.note(text, "".join(said))
         if not said:
             raise NoAnswer("The AI model gave no answer. Please try again.")
+
+    def choose_tool(self, text: str) -> tuple:
+        """Which tool this sentence asks for, and with what: ("open_app", "notepad")."""
+        return read_choice("".join(self._stream(
+            choice_messages(text), grammar=CHOICE, temperature=0, max_tokens=60, id_slot=1,
+        )))
 
     def _messages(self, text: str, context: str) -> list:
         """The rules, the last turns, and the question with its background, as far as they fit."""
