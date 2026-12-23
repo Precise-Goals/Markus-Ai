@@ -1,8 +1,12 @@
 import os
+import struct
 import tempfile
+import threading
 import time
 import unittest
 import zlib
+from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from chromadb import EmbeddingFunction
@@ -55,3 +59,40 @@ class MemoryTest(unittest.TestCase):
         latest = self.memory.recent(2)
         self.assertEqual(len(latest), 2)
         self.assertIn("message 2", latest[0])
+
+    def test_erased_text_is_gone_from_the_disk(self):
+        for number in range(5):
+            self.talk(f"my password is SWORDFISH {number}", "noted")
+        self.assertIn(b"SWORDFISH", self.everything_on_disk())
+        self.memory.erase()
+        self.assertNotIn(b"SWORDFISH", self.everything_on_disk())
+        self.assertEqual(self.memory.count(), 0)
+        self.talk("a fresh start", "hello")
+        self.assertIn("fresh start", self.memory.retrieve_context("fresh start"))
+
+    def test_index_files_hold_no_leftover_text(self):
+        self.talk("my cat is called Bruno", "What a lovely name!")
+        self.memory.retrieve_context("cat")
+        self.memory.erase()  # makes Chroma write its index files
+        headers = list(Path(self.folder).glob("*/header.bin"))
+        self.assertTrue(headers)
+        for header in headers:
+            index = header.with_name("data_level0.bin")
+            used, size = struct.unpack("<2Q", header.read_bytes()[20:36])
+            self.assertFalse(any(index.read_bytes()[used * size :]))
+
+    def test_a_sentence_being_saved_does_not_survive_an_erase(self):
+        upsert, erasing = self.memory.dynamic_bank.upsert, threading.Thread(target=self.memory.erase)
+
+        def erase_meanwhile(**entry):
+            erasing.start()
+            time.sleep(0.1)
+            upsert(**entry)
+
+        with patch.object(self.memory.dynamic_bank, "upsert", erase_meanwhile):
+            self.talk("my password is SWORDFISH", "noted")
+        erasing.join()
+        self.assertEqual(self.memory.count(), 0)
+
+    def everything_on_disk(self):
+        return b"".join(path.read_bytes() for path in Path(DATA).rglob("*") if path.is_file())

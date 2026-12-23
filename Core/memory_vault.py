@@ -10,8 +10,11 @@ to data/interaction_log.jsonl and updates the preference matrix.
 
 import json
 import os
+import sqlite3
+import struct
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 import chromadb
 from chromadb.config import Settings
@@ -19,6 +22,8 @@ from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 
 import settings
 from config import PROJECT_ROOT, DATA_DIR
+from sysutils.terminal import safe_print
+
 CHROMA_DIR = os.path.join(DATA_DIR, "chroma_db")
 INTERACTION_LOG = os.path.join(DATA_DIR, "interaction_log.jsonl")
 PREFERENCES_FILE = os.path.join(DATA_DIR, "user_preferences.json")
@@ -193,25 +198,15 @@ class MarkusMemory:
             "response": response[:160],
         }
 
-        # 1. Append to transaction log file
-        with self._log_lock:
+        doc_id = f"tx_{int(time.time() * 1000)}"
+        summary = f"User inquired: '{query}'. Markus answered: '{response[:120]}'"
+        with self._log_lock:  # both at once, so that erase() cannot come in between
             try:
                 with open(INTERACTION_LOG, "a", encoding="utf-8") as f:
                     f.write(json.dumps(entry) + "\n")
-            except Exception:
-                pass
-
-        # 2. Add to dynamic memory bank in ChromaDB
-        doc_id = f"tx_{int(time.time() * 1000)}"
-        summary = f"User inquired: '{query}'. Markus answered: '{response[:120]}'"
-        try:
-            self.dynamic_bank.upsert(
-                ids=[doc_id],
-                documents=[summary],
-                metadatas=[{"timestamp": timestamp}],
-            )
-        except Exception:
-            pass
+                self.dynamic_bank.upsert(ids=[doc_id], documents=[summary], metadatas=[{"timestamp": timestamp}])
+            except Exception as e:
+                safe_print(f"[This exchange could not be remembered: {e}]")
 
     def count(self) -> int:
         """How many past exchanges are stored."""
@@ -222,3 +217,35 @@ class MarkusMemory:
         found = self.dynamic_bank.get(include=["documents", "metadatas"])
         newest = sorted(zip(found["ids"], found["documents"], found["metadatas"]), reverse=True)[:limit]
         return [f"{meta['timestamp']}  {text}" for _, text, meta in newest]
+
+    def erase(self):
+        """Delete every past exchange, including the traces a normal delete leaves on disk."""
+        with self._log_lock:
+            ids = self.dynamic_bank.get(include=[])["ids"]
+            if ids:
+                self.dynamic_bank.delete(ids=ids)
+            # An empty file stays, so the log of an older version is not copied back in.
+            open(INTERACTION_LOG, "w").close()
+            db = sqlite3.connect(
+                os.path.join(self.persist_dir, "chroma.sqlite3"), timeout=10, isolation_level=None
+            )
+            try:
+                db.execute("UPDATE embeddings_queue SET metadata = NULL WHERE id LIKE 'tx_%'")
+                db.execute("INSERT INTO embedding_fulltext_search(embedding_fulltext_search) VALUES ('optimize')")
+                db.execute("VACUUM")
+            finally:
+                db.close()
+            self._blank_unused_index_space()
+
+    def _blank_unused_index_space(self):
+        """Chroma writes index files with whatever was in memory, sometimes text from past exchanges."""
+        for bank in (self.static_bank, self.dynamic_bank):
+            if bank.count():
+                bank.get(limit=1, include=["embeddings"])  # opens the index, so no new file is made later
+        for header in Path(self.persist_dir).glob("*/header.bin"):
+            used, size = struct.unpack("<2Q", header.read_bytes()[20:36])
+            for name, width in (("data_level0.bin", size), ("length.bin", 4)):
+                with open(header.with_name(name), "r+b") as file:
+                    end = file.seek(0, os.SEEK_END)
+                    file.seek(used * width)
+                    file.write(bytes(max(0, end - used * width)))

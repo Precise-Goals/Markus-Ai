@@ -111,6 +111,12 @@ DEEP_LISTEN_PAUSE_SEC = 1.60
 PRE_ROLL_CHUNKS = 10
 
 
+def older_copies() -> list:
+    """Conversations that older versions kept beside the program. Erasing the memory leaves them alone."""
+    return [path for name in ("chroma_db", "interaction_log.jsonl")
+            if (path := Path(PROJECT_ROOT, "data", name)).exists()]
+
+
 def adopt_old_data(old_root=None):
     """Copy what older versions kept beside the program. The originals stay."""
     if old_root is None:
