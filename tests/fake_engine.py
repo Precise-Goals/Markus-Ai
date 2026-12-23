@@ -41,6 +41,9 @@ class Handler(BaseHTTPRequestHandler):
         for piece in pieces if "grammar" in body else ["no rules"]:
             line = json.dumps({"choices": [{"delta": {"content": piece}}]})
             self.wfile.write(f"data: {line}\n\n".encode())
+            if said == "die halfway" and piece == "Hi ":
+                self.wfile.flush()
+                os._exit(1)
         self.wfile.write(b"data: [DONE]\n\n")
 
     def log_message(self, *args):

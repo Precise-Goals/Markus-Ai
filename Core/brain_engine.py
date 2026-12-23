@@ -1,6 +1,7 @@
 """Talks to the local language model."""
 
 import json
+import re
 from typing import Generator
 
 import httpx
@@ -27,12 +28,28 @@ class MarkusBrain:
         self._client = httpx.Client(timeout=httpx.Timeout(180, connect=5))
         self._closed = False
 
-    def answer(self, text: str, context: str = "") -> Generator[str, None, None]:
+    def answer(self, text: str, context: str = "", on_mood=lambda mood: None) -> Generator[str, None, None]:
         """Stream the answer. `context` is background the model may use."""
-        yield from self._stream([
+        yield from self._without_mood(self._stream([
             {"role": "system", "content": f"{system_prompt(settings.load())}\n{MOOD_RULE}\n{context}".strip()},
             {"role": "user", "content": f"{text}\n{language_note(text)}"},
-        ], grammar=SPOKEN)
+        ], grammar=SPOKEN), on_mood)
+
+    @staticmethod
+    def _without_mood(pieces, on_mood) -> Generator[str, None, None]:
+        start = ""
+        for piece in pieces:
+            start += piece
+            if not re.fullmatch(r"\s*(\[\w*(\]\s*)?)?", start):  # the mood is complete, or there is none
+                break
+        tag = re.match(r"\s*\[([a-z]+)\]\s*", start)
+        if tag:
+            start = start[tag.end():]
+            if tag[1] in MOODS:
+                on_mood(tag[1])
+        if start:
+            yield start
+        yield from pieces
 
     def _stream(self, messages: list, **options) -> Generator[str, None, None]:
         """Ask the model. If the engine is gone, start it again and ask once more."""

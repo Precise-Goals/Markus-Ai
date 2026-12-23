@@ -7,7 +7,7 @@ import httpx
 
 import settings
 from Core import llama_server
-from Core.brain_engine import SPOKEN, MarkusBrain
+from Core.brain_engine import SPOKEN, MarkusBrain, NoAnswer
 from Core.llama_server import EngineError
 from features.persona import MOOD_RULE, MOODS
 from tests import test_engine
@@ -34,7 +34,13 @@ class BrainTest(unittest.TestCase):
         return stream.call_args.args[0]
 
     def test_streams_the_answer(self):
-        self.assertTrue("".join(self.brain.answer("hello")).endswith("Hi there."))
+        self.assertEqual("".join(self.brain.answer("hello")), "Hi there.")
+
+    def test_the_mood_comes_before_the_words(self):
+        events = []
+        for piece in self.brain.answer("hello", on_mood=events.append):
+            events.append(piece)
+        self.assertEqual(events, ["happy", "Hi ", "there."])
 
     def test_a_new_name_works_from_the_next_sentence(self):
         self.assertIn("You are Markus,", self.sent()[0]["content"])
@@ -70,6 +76,17 @@ class BrainTest(unittest.TestCase):
         with self.assertRaisesRegex(EngineError, "stopped in the middle"):
             list(self.brain.answer("die"))
 
+    def test_never_says_the_same_words_twice(self):
+        words = []
+        with self.assertRaisesRegex(EngineError, "stopped in the middle"):
+            for piece in self.brain.answer("die halfway"):
+                words.append(piece)
+        self.assertEqual(words, ["Hi "])
+
+    def test_asks_again_when_the_model_was_lost(self):
+        with patch.object(self.brain, "_ask", side_effect=[NoAnswer("nothing"), iter(["[sad] ", "Hi."])]):
+            self.assertEqual("".join(self.brain.answer("hello")), "Hi.")
+
     def test_a_slow_model_is_named_as_the_reason(self):
         self.brain._client.timeout = httpx.Timeout(0.3)
         with self.assertRaisesRegex(EngineError, "took too long"):
@@ -97,3 +114,10 @@ class BrainTest(unittest.TestCase):
         for mood in MOODS:
             self.assertIn(f'"{mood}"', SPOKEN)
         self.assertIn(MOOD_RULE, self.sent()[0]["content"])
+
+    def test_words_are_kept_when_the_mood_is_missing(self):
+        for text, mood, words in (("[happy]Hello.", ["happy"], "Hello."), ("Hello there.", [], "Hello there."),
+                                  ("Pick item [1] or two.", [], "Pick item [1] or two."), ("[silly] Hi.", [], "Hi.")):
+            moods = []
+            self.assertEqual("".join(self.brain._without_mood(iter(text), moods.append)), words)
+            self.assertEqual(moods, mood)
