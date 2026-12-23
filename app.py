@@ -17,6 +17,7 @@ Framework: PyQt6 (Offline capable, borderless frameless canvas, live backend int
 """
 
 import datetime
+import glob
 import hashlib
 import json
 import math
@@ -73,29 +74,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-# ------------------------------------------------------------------------------
-# DIRECTORY & ASSET CONFIGURATION (PYINSTALLER COMPATIBLE)
-# ------------------------------------------------------------------------------
-if getattr(sys, "frozen", False):
-    PROJECT_ROOT = os.path.dirname(sys.executable)
-else:
-    PROJECT_ROOT = os.path.abspath(os.path.dirname(__file__))
+from config import ASSETS_DIR, FONTS_DIR, MODELS_DIR, PROJECT_ROOT
 
-CONFIG_DIR = os.path.join(PROJECT_ROOT, "config")
-FONTS_DIR = os.path.join(CONFIG_DIR, "fonts")
-MODELS_DIR = os.path.join(PROJECT_ROOT, "models")
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")
-MEMORY_DIR = os.path.join(PROJECT_ROOT, "jarvis_memory")
-ASSETS_DIR = os.path.join(PROJECT_ROOT, "assets")
-
-PROFILE_FILE = os.path.join(CONFIG_DIR, "user_profile.json")
-
-os.makedirs(CONFIG_DIR, exist_ok=True)
-os.makedirs(FONTS_DIR, exist_ok=True)
-os.makedirs(MODELS_DIR, exist_ok=True)
-os.makedirs(DATA_DIR, exist_ok=True)
-os.makedirs(MEMORY_DIR, exist_ok=True)
-os.makedirs(ASSETS_DIR, exist_ok=True)
+PROFILE_FILE = os.path.join(PROJECT_ROOT, "config", "user_profile.json")
 
 # Required Local Models for Offline JARVIS Pipeline (Cryptographically Verified)
 REQUIRED_MODELS = {
@@ -131,42 +112,11 @@ REQUIRED_MODELS = {
     },
 }
 
-# ------------------------------------------------------------------------------
-# POPPINS GOOGLE FONT MANAGER
-# ------------------------------------------------------------------------------
-POPPINS_URLS = {
-    "Poppins-Regular.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Regular.ttf",
-    "Poppins-Medium.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Medium.ttf",
-    "Poppins-SemiBold.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-SemiBold.ttf",
-    "Poppins-Light.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Light.ttf",
-}
-
-
 def setup_poppins_font() -> str:
-    """Verifies if Poppins is installed or registered; downloads if missing."""
-    families = QFontDatabase.families()
-    if "Poppins" in families:
-        return "Poppins"
-
-    loaded = False
-    for filename, url in POPPINS_URLS.items():
-        local_path = os.path.join(FONTS_DIR, filename)
-        if not os.path.exists(local_path):
-            try:
-                urllib.request.urlretrieve(url, local_path)
-            except Exception:
-                pass
-
-        if os.path.exists(local_path):
-            font_id = QFontDatabase.addApplicationFont(local_path)
-            if font_id != -1:
-                loaded = True
-
-    families = QFontDatabase.families()
-    if "Poppins" in families or loaded:
-        return "Poppins"
-
-    return "Segoe UI" if os.name == "nt" else "Helvetica Neue"
+    """Load the Poppins files that ship with Markus."""
+    for path in glob.glob(os.path.join(FONTS_DIR, "*.ttf")):
+        QFontDatabase.addApplicationFont(path)
+    return "Poppins" if "Poppins" in QFontDatabase.families() else "Segoe UI"
 
 
 # ------------------------------------------------------------------------------
@@ -523,6 +473,7 @@ class AssetDownloadWorker(QThread):
             self._pause_cond.notify_all()
 
     def run(self):
+        os.makedirs(MODELS_DIR, exist_ok=True)
         # Load Hugging Face access token to eliminate 401 Unauthorized
         hf_token = os.getenv("HF_TOKEN")
         total_items = len(self.missing_files)
@@ -791,7 +742,7 @@ class WindowHeader(QFrame):
         layout.setSpacing(0)
 
         # Left Branding: Logo + Markus.
-        logo_png = os.path.join(PROJECT_ROOT, "assets", "logo.png")
+        logo_png = os.path.join(ASSETS_DIR, "logo.png")
         if os.path.exists(logo_png):
             self.logo_icon = QLabel()
             pix = QPixmap(logo_png).scaled(
@@ -1308,7 +1259,7 @@ class MarkusApp(QWidget):
         self._center_on_screen()
 
         # Application Window Icon
-        logo_png = os.path.join(PROJECT_ROOT, "assets", "logo.png")
+        logo_png = os.path.join(ASSETS_DIR, "logo.png")
         if os.path.exists(logo_png):
             self.setWindowIcon(QIcon(logo_png))
 
@@ -1394,7 +1345,7 @@ class MarkusApp(QWidget):
         try:
             import chromadb
 
-            client = chromadb.PersistentClient(path=MEMORY_DIR)
+            client = chromadb.PersistentClient(path=os.path.join(PROJECT_ROOT, "jarvis_memory"))
             collection = client.get_or_create_collection("markus_user_profile")
             collection.upsert(
                 ids=["primary_user"],

@@ -25,8 +25,12 @@ if getattr(sys, "frozen", False):
 else:
     PROJECT_ROOT = os.path.abspath(os.path.dirname(__file__))
 
+# Files that ship with Markus. PyInstaller unpacks them to its own folder.
+RESOURCE_DIR = getattr(sys, "_MEIPASS", PROJECT_ROOT)
+ASSETS_DIR = os.path.join(RESOURCE_DIR, "assets")
+FONTS_DIR = os.path.join(RESOURCE_DIR, "config", "fonts")
+
 MODELS_DIR = os.path.join(PROJECT_ROOT, "models")
-CONFIG_DIR = os.path.join(PROJECT_ROOT, "config")
 DATA_DIR = str(DATA_ROOT)
 
 # Load environment variables from .env if present

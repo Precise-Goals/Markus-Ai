@@ -38,3 +38,7 @@ class DataFolderTest(unittest.TestCase):
             config.adopt_old_data(old)
             self.assertEqual(copy.read_text(), "kept")
             copy.unlink()
+
+    def test_bundled_files_exist(self):
+        self.assertTrue(Path(config.ASSETS_DIR, "logo.png").exists())
+        self.assertTrue(list(Path(config.FONTS_DIR).glob("Poppins-*.ttf")))
