@@ -8,7 +8,12 @@ import httpx
 import settings
 from Core import llama_server
 from Core.llama_server import EngineError
-from features.persona import language_note, system_prompt
+from features.persona import MOOD_RULE, MOODS, language_note, system_prompt
+
+
+SPOKEN = (
+    'root ::= "[" (' + " | ".join(f'"{mood}"' for mood in MOODS) + ') "] " [^\\[\\]<>*#`_]+'
+)
 
 
 class NoAnswer(EngineError):
@@ -25,9 +30,9 @@ class MarkusBrain:
     def answer(self, text: str, context: str = "") -> Generator[str, None, None]:
         """Stream the answer. `context` is background the model may use."""
         yield from self._stream([
-            {"role": "system", "content": f"{system_prompt(settings.load())}\n{context}".strip()},
+            {"role": "system", "content": f"{system_prompt(settings.load())}\n{MOOD_RULE}\n{context}".strip()},
             {"role": "user", "content": f"{text}\n{language_note(text)}"},
-        ])
+        ], grammar=SPOKEN)
 
     def _stream(self, messages: list, **options) -> Generator[str, None, None]:
         """Ask the model. If the engine is gone, start it again and ask once more."""

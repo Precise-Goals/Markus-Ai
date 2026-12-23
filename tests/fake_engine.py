@@ -37,7 +37,8 @@ class Handler(BaseHTTPRequestHandler):
         if said == "break":
             self.wfile.write(b'data: {"error": {"message": "out of video memory"}}\n\n')
             return
-        for piece in [] if said == "nothing" else ["[hap", "py] ", "Hi ", "there."]:
+        pieces = [] if said == "nothing" else ["[hap", "py] ", "Hi ", "there."]
+        for piece in pieces if "grammar" in body else ["no rules"]:
             line = json.dumps({"choices": [{"delta": {"content": piece}}]})
             self.wfile.write(f"data: {line}\n\n".encode())
         self.wfile.write(b"data: [DONE]\n\n")

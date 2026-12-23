@@ -7,8 +7,9 @@ import httpx
 
 import settings
 from Core import llama_server
-from Core.brain_engine import MarkusBrain
+from Core.brain_engine import SPOKEN, MarkusBrain
 from Core.llama_server import EngineError
+from features.persona import MOOD_RULE, MOODS
 from tests import test_engine
 
 
@@ -91,3 +92,8 @@ class BrainTest(unittest.TestCase):
         self.brain.close()
         thinking.join(5)
         self.assertEqual((len(problems), llama_server.STATE_FILE.exists()), (1, False))
+
+    def test_every_mood_is_allowed(self):
+        for mood in MOODS:
+            self.assertIn(f'"{mood}"', SPOKEN)
+        self.assertIn(MOOD_RULE, self.sent()[0]["content"])
