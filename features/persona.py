@@ -9,6 +9,13 @@ PERSONAS = {
 }
 
 
+MOODS = ("neutral", "happy", "sad", "surprised", "angry", "shy")
+MOOD_RULE = (
+    "Start every answer with the feeling that suits it: [happy] for good news, praise or fun, "
+    "[sad] for loss or failure, [surprised] for something unexpected, [angry] for unfairness, "
+    "[shy] for compliments, [neutral] for plain facts."
+)
+
 GENDERS = {
     "female": "You are a woman, and your Hindi verbs show it, as in: main kar sakti hoon.",
     "male": "You are a man, and your Hindi verbs show it, as in: main kar sakta hoon.",
