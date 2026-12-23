@@ -11,11 +11,16 @@ from Core.llama_server import EngineError
 from features.persona import language_note, system_prompt
 
 
+class NoAnswer(EngineError):
+    pass
+
+
 class MarkusBrain:
     """Turns what the user said into an answer, word by word."""
 
     def __init__(self):
         self._client = httpx.Client(timeout=httpx.Timeout(180, connect=5))
+        self._closed = False
 
     def answer(self, text: str, context: str = "") -> Generator[str, None, None]:
         """Stream the answer. `context` is background the model may use."""
@@ -25,7 +30,28 @@ class MarkusBrain:
         ])
 
     def _stream(self, messages: list, **options) -> Generator[str, None, None]:
+        """Ask the model. If the engine is gone, start it again and ask once more."""
+        for last_try in (False, True):
+            started = False
+            try:
+                for piece in self._ask(messages, options):
+                    started = True
+                    yield piece
+                return
+            except httpx.ReadTimeout:
+                raise EngineError("The AI model took too long to answer. Please try again.") from None
+            except (httpx.TransportError, RuntimeError):  # RuntimeError: close() came first
+                if started or last_try or self._closed:  # never say the same words twice
+                    raise EngineError("The AI engine stopped in the middle. Please try again.") from None
+            except NoAnswer:  # the model's own process can end while the engine stays
+                if last_try:
+                    raise
+
+    def _ask(self, messages: list, options: dict) -> Generator[str, None, None]:
         engine = llama_server.connect()
+        if self._closed:
+            llama_server.stop()
+            raise EngineError("The assistant is closing.")
         body = {"model": llama_server.pick("chat"), "messages": messages, "stream": True,
                 "temperature": 0.7, "max_tokens": 384,
                 "chat_template_kwargs": {"enable_thinking": False}, **options}
@@ -44,10 +70,11 @@ class MarkusBrain:
                         empty = False
                         yield piece
             if empty:
-                raise EngineError("The AI model gave no answer. Please try again.")
+                raise NoAnswer("The AI model gave no answer. Please try again.")
 
     def close(self):
         """Free the memory used by the model."""
+        self._closed = True
         self._client.close()
         llama_server.stop()
 

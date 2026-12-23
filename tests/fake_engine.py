@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if "crash" in sys.argv:
@@ -26,6 +27,8 @@ class Handler(BaseHTTPRequestHandler):
         said = body["messages"][-1]["content"].split("\n")[0]  # without the language note
         if said == "die":
             os._exit(1)
+        if said == "wait":
+            time.sleep(10)
         self.send_response(500 if said == "fail" else 200)
         self.end_headers()
         if said == "fail":

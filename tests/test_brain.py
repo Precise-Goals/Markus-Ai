@@ -1,5 +1,9 @@
+import threading
+import time
 import unittest
 from unittest.mock import patch
+
+import httpx
 
 import settings
 from Core import llama_server
@@ -47,3 +51,43 @@ class BrainTest(unittest.TestCase):
                              ("nothing", "gave no answer")):
             with self.assertRaisesRegex(EngineError, reason):
                 list(self.brain.answer(said))
+
+    def test_survives_an_engine_that_was_closed(self):
+        list(self.brain.answer("hello"))
+        engine = llama_server.connect()
+        connect = llama_server.connect
+
+        def stale_first():
+            llama_server.connect = connect
+            llama_server._kill(engine.pid)
+            return engine
+
+        with patch.object(llama_server, "connect", stale_first):
+            self.assertTrue("".join(self.brain.answer("hello")).endswith("Hi there."))
+
+    def test_gives_up_after_the_second_crash(self):
+        with self.assertRaisesRegex(EngineError, "stopped in the middle"):
+            list(self.brain.answer("die"))
+
+    def test_a_slow_model_is_named_as_the_reason(self):
+        self.brain._client.timeout = httpx.Timeout(0.3)
+        with self.assertRaisesRegex(EngineError, "took too long"):
+            list(self.brain.answer("wait"))
+
+    def test_closing_while_it_thinks_starts_nothing_new(self):
+        problems = []
+
+        def ask():
+            try:
+                list(self.brain.answer("wait"))
+            except EngineError as e:
+                problems.append(e)
+
+        thinking = threading.Thread(target=ask)
+        thinking.start()
+        while not llama_server.STATE_FILE.exists():
+            time.sleep(0.05)
+        time.sleep(0.5)
+        self.brain.close()
+        thinking.join(5)
+        self.assertEqual((len(problems), llama_server.STATE_FILE.exists()), (1, False))
