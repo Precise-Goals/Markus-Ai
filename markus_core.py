@@ -27,7 +27,7 @@ from Core.memory_vault import MarkusMemory
 from features.router import MarkusRouter
 from speech.listen_layer import MarkusEar
 from speech.voice_layer import MarkusVoice
-from sysutils.guardian import MarkusGuardian
+from sysutils.guardian import gpu_memory
 from sysutils.pipeline_tracker import tracker
 from sysutils.terminal import print_banner, safe_print
 
@@ -43,10 +43,9 @@ class MarkusCore:
 
         print_banner()
 
-        # 1. Initialize Guardian Layer (Resource Monitor & Safety)
-        self.guardian = MarkusGuardian()
-        headroom = self.guardian.check_system_headroom()
-        safe_print(f"[Guardian 🛡️] System Check: Free RAM = {headroom['free_ram_mb']} MB | GPU = {headroom['gpu']['device']}")
+        gpu = gpu_memory()
+        if gpu:
+            safe_print(f"[Core ⚙️] {gpu.name}: {gpu.used_mb} of {gpu.total_mb} MB in use")
 
         # 2. Initialize Memory Vault (Dual-Bank ChromaDB)
         safe_print("[Core ⚙️] Initializing Dual-Bank ChromaDB Memory Vault...")
@@ -117,10 +116,6 @@ class MarkusCore:
         # 1. Pause microphone capture during execution
         self.ear.pause()
 
-        # Check Guardian system headroom before heavy reasoning
-        headroom = self.guardian.check_system_headroom()
-        if not headroom["safe"]:
-            self.guardian.handle_memory_pressure()
 
         try:
             # 2. Fast Intent & Native System Tool / Search Routing
