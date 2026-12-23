@@ -7,6 +7,7 @@ and exit trigger handling.
 
 import datetime
 import random
+import re
 from typing import Any, Optional
 
 EXIT_PHRASES = [
@@ -96,8 +97,7 @@ def get_dynamic_greeting(brain: Optional[Any] = None, name: str = "Sarthak") -> 
 
 def is_exit_command(text: str) -> bool:
     """Check if user query is a goodbye/exit command."""
-    clean = text.lower().strip().strip(".!?,")
-    return any(clean == phrase or clean.startswith(phrase) for phrase in EXIT_PHRASES)
+    return " ".join(re.findall(r"[\w-]+", text.lower())) in EXIT_PHRASES
 
 
 def get_farewell_message(name: str = "Sarthak") -> str:
