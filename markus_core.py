@@ -221,5 +221,8 @@ class MarkusCore:
 
 
 if __name__ == "__main__":
+    from config import adopt_old_data
+
+    adopt_old_data()
     app = MarkusCore()
     app.start()

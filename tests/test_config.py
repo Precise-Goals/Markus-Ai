@@ -1,5 +1,8 @@
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import config
 from tests import DATA
@@ -8,3 +11,30 @@ from tests import DATA
 class DataFolderTest(unittest.TestCase):
     def test_data_stays_out_of_the_project(self):
         self.assertEqual(config.DATA_DIR, DATA)
+
+    def test_old_data_is_copied_once(self):
+        with tempfile.TemporaryDirectory() as old:
+            store = Path(old, "data", "chroma_db")
+            store.mkdir(parents=True)
+            (store / "chroma.sqlite3").write_text("first")
+            copy = Path(DATA, "chroma_db", "chroma.sqlite3")
+            self.addCleanup(shutil.rmtree, copy.parent)
+            config.adopt_old_data(old)
+            self.assertEqual(copy.read_text(), "first")
+            (store / "chroma.sqlite3").write_text("changed later")
+            config.adopt_old_data(old)
+            self.assertEqual(copy.read_text(), "first")
+            self.assertTrue(store.exists())
+
+    def test_a_failed_copy_does_not_stop_the_start(self):
+        with tempfile.TemporaryDirectory() as old:
+            Path(old, "data").mkdir()
+            log, copy = Path(old, "data", "interaction_log.jsonl"), Path(DATA, "interaction_log.jsonl")
+            log.write_text("kept")
+            copy.unlink(missing_ok=True)
+            with patch("shutil.copy2", side_effect=PermissionError("in use")):
+                config.adopt_old_data(old)
+            self.assertFalse(copy.exists())
+            config.adopt_old_data(old)
+            self.assertEqual(copy.read_text(), "kept")
+            copy.unlink()

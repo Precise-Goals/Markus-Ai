@@ -9,10 +9,15 @@ You can also override any value using your .env file.
 """
 
 import os
+import shutil
 import sys
+from pathlib import Path
+
 from dotenv import load_dotenv
 
+import settings
 from settings import DATA_ROOT
+from sysutils.terminal import safe_print
 
 # Frozen-aware PROJECT_ROOT (PyInstaller standalone executable support)
 if getattr(sys, "frozen", False):
@@ -93,3 +98,25 @@ DEEP_LISTEN_PAUSE_SEC = 1.60
 # 6. Pre-Roll Buffer:
 #    Buffers ~320ms before voice onset so the very first consonant is never clipped.
 PRE_ROLL_CHUNKS = 10
+
+
+def adopt_old_data(old_root=None):
+    """Copy what older versions kept beside the program. The originals stay."""
+    if old_root is None:
+        if os.getenv("MARKUS_DATA"):
+            return  # a folder chosen by hand starts clean
+        old_root = PROJECT_ROOT
+    try:
+        with settings.alone("copy"):  # the window and the terminal may start together
+            for name in ("chroma_db", "interaction_log.jsonl"):
+                old, new = Path(old_root, "data", name), DATA_ROOT / name
+                if not old.exists() or new.exists():
+                    continue
+                part = DATA_ROOT / f"{name}.copying"
+                if old.is_dir():
+                    shutil.copytree(old, part, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(old, part)
+                os.replace(part, new)
+    except OSError as e:
+        safe_print(f"Older conversations could not be copied, so I will try again at the next start: {e}")
