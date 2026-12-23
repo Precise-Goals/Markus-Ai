@@ -167,7 +167,8 @@ def _start(models: str) -> Engine:
             return engine
         time.sleep(0.1)
     _kill(process.pid)
-    raise EngineError("The AI engine did not start.")
+    last = LOG_FILE.read_text("utf-8", errors="replace").strip().splitlines()[-1:]
+    raise EngineError(f"The AI engine did not start. {' '.join(last)} (More in {LOG_FILE})")
 
 
 def _command() -> list:

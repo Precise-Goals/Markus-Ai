@@ -145,3 +145,8 @@ class EngineTest(unittest.TestCase):
         self.used_by(2**30)
         self.assertEqual(self.connect(), engine)
         self.assertEqual(self.used_by(), [os.getpid()])
+
+    def test_a_failed_start_says_why(self):
+        self.use("crash")
+        with self.assertRaisesRegex(EngineError, "out of video memory.*engine.log"):
+            llama_server._start("[tiny]\n")
