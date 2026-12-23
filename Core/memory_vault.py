@@ -212,3 +212,13 @@ class MarkusMemory:
             )
         except Exception:
             pass
+
+    def count(self) -> int:
+        """How many past exchanges are stored."""
+        return self.dynamic_bank.count()
+
+    def recent(self, limit: int = 10) -> List[str]:
+        """The latest stored exchanges, newest first."""
+        found = self.dynamic_bank.get(include=["documents", "metadatas"])
+        newest = sorted(zip(found["ids"], found["documents"], found["metadatas"]), reverse=True)[:limit]
+        return [f"{meta['timestamp']}  {text}" for _, text, meta in newest]

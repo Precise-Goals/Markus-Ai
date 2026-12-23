@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 import unittest
 import zlib
 
@@ -45,3 +46,12 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(self.memory.retrieve_context("cat called"), "")
         self.memory.record_interaction_async("a secret", "I won't keep it.")
         self.assertEqual(self.memory.dynamic_bank.count(), 1)
+
+    def test_lists_the_newest_first(self):
+        for number in range(3):
+            self.talk(f"message {number}", "ok")
+            time.sleep(0.002)  # entries are named by the millisecond
+        self.assertEqual(self.memory.count(), 3)
+        latest = self.memory.recent(2)
+        self.assertEqual(len(latest), 2)
+        self.assertIn("message 2", latest[0])
