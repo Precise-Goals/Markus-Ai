@@ -1,5 +1,7 @@
 import json
+import os
 import unittest
+from unittest.mock import patch
 
 import settings
 
@@ -38,3 +40,22 @@ class SettingsTest(unittest.TestCase):
     def test_an_invalid_value_in_the_file_falls_back(self):
         self.write('{"theme": 7}')
         self.assertEqual(settings.load()["theme"], "dark")
+
+    def test_a_failed_save_keeps_the_old_file(self):
+        settings.update(theme="light")
+        with patch("os.replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            settings.update(theme="dark")
+        self.assertEqual(settings.load()["theme"], "light")
+
+    def test_waits_while_the_other_program_reads(self):
+        replace, tries = os.replace, []
+
+        def busy_once(*args):
+            tries.append(args)
+            if len(tries) == 1:
+                raise PermissionError("in use")
+            replace(*args)
+
+        with patch("os.replace", busy_once):
+            settings.update(theme="light")
+        self.assertEqual((len(tries), settings.load()["theme"]), (2, "light"))

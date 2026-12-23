@@ -2,7 +2,10 @@
 
 import copy
 import json
+import msvcrt
 import os
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -46,14 +49,46 @@ def check(key: str, value: Any) -> Any:
 
 def _read() -> dict:
     try:
-        return json.loads(SETTINGS_FILE.read_text("utf-8"))
+        return json.loads(_patiently(lambda: SETTINGS_FILE.read_text("utf-8")))
     except FileNotFoundError:
         return {}
 
 
-def _write(saved: dict):
+def _patiently(action):
+    """Windows blocks a file for a moment while the other program uses it."""
+    for _ in range(40):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(0.025)
+    return action()
+
+
+@contextmanager
+def alone(name: str):
+    """Only one thread of one program at a time gets in. Windows opens the lock when a program ends."""
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps(saved, indent=2, ensure_ascii=False), "utf-8")
+    with open(DATA_ROOT / f"{name}.lock", "a") as file:
+        while True:
+            try:
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _write(saved: dict):
+    new = SETTINGS_FILE.with_suffix(".tmp")
+    try:
+        new.write_text(json.dumps(saved, indent=2, ensure_ascii=False), "utf-8")
+        _patiently(lambda: os.replace(new, SETTINGS_FILE))
+    except OSError:
+        new.unlink(missing_ok=True)
+        raise
 
 
 def load() -> dict:
@@ -71,5 +106,6 @@ def update(**changes) -> dict:
     """Save only these settings. The file is read again first, so the window and
     the terminal do not undo each other's changes."""
     checked = {key: check(key, value) for key, value in changes.items()}
-    _write({**_read(), **checked})
+    with alone("settings"):
+        _write({**_read(), **checked})
     return load()
