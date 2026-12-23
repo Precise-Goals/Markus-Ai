@@ -22,8 +22,10 @@ import threading
 import time
 from typing import Optional
 
+import settings
 from Core.brain_engine import MarkusBrain
 from Core.memory_vault import MarkusMemory
+from features.greetings import greeting
 from features.router import MarkusRouter
 from speech.listen_layer import MarkusEar
 from speech.voice_layer import MarkusVoice
@@ -38,9 +40,7 @@ class MarkusCore:
     Coordinates all decoupled subsystems via non-blocking producer-consumer queues.
     """
 
-    def __init__(self, creator_name: str = "Sarthak"):
-        self.creator_name = creator_name
-
+    def __init__(self):
         print_banner()
 
         gpu = gpu_memory()
@@ -71,26 +71,18 @@ class MarkusCore:
         )
 
         self._processing_lock = threading.Lock()
-        safe_print(f"\nMarkus Core Online. Standing by for {self.creator_name}.\n")
+        safe_print("\nReady.\n")
 
         # Initial Startup Greeting
         self._boot_greeting()
 
     def _boot_greeting(self):
-        """Greets Sarthak upon startup using time-based context."""
-        hour = time.localtime().tm_hour
-        if 5 <= hour < 12:
-            greeting = f"Good morning, {self.creator_name}. All systems calibrated and ready."
-        elif 12 <= hour < 17:
-            greeting = f"Good afternoon, {self.creator_name}. Standing by for your instructions."
-        elif 17 <= hour < 22:
-            greeting = f"Good evening, {self.creator_name}. Markus is active and at your command."
-        else:
-            greeting = f"Burning the midnight oil, {self.creator_name}? I am right here with you."
-
-        safe_print(f"Markus: {greeting}")
+        """Say hello as soon as everything is ready."""
+        s = settings.load()
+        words = greeting(s, time.localtime().tm_hour)
+        safe_print(f"{s['ai_name']}: {words}")
         try:
-            self.voice.speak(greeting)
+            self.voice.speak(words)
         except Exception:
             pass
 

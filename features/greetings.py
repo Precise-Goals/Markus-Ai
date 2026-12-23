@@ -10,6 +10,27 @@ import random
 import re
 from typing import Any, Optional
 
+HELLOS = {
+    "partner": "I'm right here with you.",
+    "cheerful": "I'm so happy you're here!",
+    "calm": "Take your time. I'm listening.",
+    "professional": "Ready when you are.",
+    "witty": "Try to keep up.",
+}
+
+
+def greeting(s: dict, hour: int) -> str:
+    """The first words after a start, from the settings and the time of day."""
+    part = (
+        "Good morning" if 5 <= hour < 12
+        else "Good afternoon" if 12 <= hour < 17
+        else "Good evening" if 17 <= hour < 22
+        else "Up late"
+    )
+    name = f", {s['username']}" if s["username"] else ""
+    return f"{part}{name}{'?' if part == 'Up late' else '.'} {HELLOS[s['persona']]}"
+
+
 EXIT_PHRASES = [
     "bye markus", "goodbye markus", "bye", "goodbye", "exit", "quit",
     "see you markus", "see you later", "alvida", "chalo bye", "bye-bye"

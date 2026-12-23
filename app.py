@@ -628,9 +628,8 @@ class AgentRuntimeWorker(QThread):
     core_ready = pyqtSignal()
     state_changed = pyqtSignal(str)
 
-    def __init__(self, username: str):
+    def __init__(self):
         super().__init__()
-        self.username = username
         self.core = None
         self._running = True
 
@@ -641,7 +640,7 @@ class AgentRuntimeWorker(QThread):
             from markus_core import MarkusCore
 
             # 1. Initialize complete offline pipeline within 4GB budget
-            self.core = MarkusCore(creator_name=self.username)
+            self.core = MarkusCore()
 
             # 2. Intercept audio callbacks to update UI live
             orig_speech_heard = self.core._on_speech_heard
@@ -1346,13 +1345,13 @@ class MarkusApp(QWidget):
         self._show_idle_slate()
 
     def _show_idle_slate(self):
-        self.idle_view = IdleSlateView(self.font_family, self.username or "Sarthak", is_dark_mode=self.is_dark_mode)
+        self.idle_view = IdleSlateView(self.font_family, self.username, is_dark_mode=self.is_dark_mode)
         self.stack.addWidget(self.idle_view)
         self.stack.setCurrentWidget(self.idle_view)
         self._start_agent_worker()
 
     def _start_agent_worker(self):
-        self.agent_worker = AgentRuntimeWorker(self.username or "Sarthak")
+        self.agent_worker = AgentRuntimeWorker()
         self.agent_worker.core_ready.connect(self._on_core_ready)
         self.agent_worker.state_changed.connect(self.idle_view.visualizer.set_state)
         self.agent_worker.speech_heard.connect(self.idle_view.on_speech_detected)
