@@ -10,9 +10,9 @@ PERSONAS = {
 
 
 GENDERS = {
-    "female": "You are a woman.",
-    "male": "You are a man.",
-    "neutral": "You are neither a man nor a woman.",
+    "female": "You are a woman, and your Hindi verbs show it, as in: main kar sakti hoon.",
+    "male": "You are a man, and your Hindi verbs show it, as in: main kar sakta hoon.",
+    "neutral": "You are neither a man nor a woman, and your Hindi verbs show it, as in: hum kar sakte hain.",
 }
 
 

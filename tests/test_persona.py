@@ -25,6 +25,11 @@ class PersonaTest(unittest.TestCase):
     def test_name_and_gender(self):
         text = prompt(ai_name="Luna", gender="female")
         self.assertIn("You are Luna,", text)
-        self.assertIn("You are a woman.", text)
+        self.assertIn("You are a woman,", text)
         with self.assertRaisesRegex(ValueError, "cannot be empty"):
             settings.update(ai_name="  ")
+
+    def test_hindi_verbs_follow_the_gender(self):
+        self.assertIn("kar sakti hoon", prompt(gender="female"))
+        self.assertNotIn("sakta", prompt(gender="female"))
+        self.assertIn("kar sakta hoon", prompt(gender="male"))
