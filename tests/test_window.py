@@ -1,9 +1,11 @@
 import os
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -11,13 +13,17 @@ import numpy as np
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QAbstractButton, QApplication, QLineEdit, QListWidget, QPushButton
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QFileDialog, QLineEdit, QListWidget, QPushButton
 
 import app
 import markus_core
 import settings
+from Core.downloads import DownloadError
+from features import apps as app_finder
+from features.apps import App
 from features.avatar import AvatarError
-from ui import face, memory_section, theme
+from ui import face, memory_section, models_section, theme
+from ui.downloads import DownloadPanel, Part
 from ui.face import Face
 from ui.fields import Choice, Field, Line, Notes, Segments
 from ui.ring import REST, RadialSpectrumWidget
@@ -348,6 +354,19 @@ class SettingsTest(WindowTest):
         self.page.hide()
         self.assertTrue(FakeAvatar.opened[-1].closed)
 
+    def test_everything_fits_in_the_smallest_window(self):
+        long = str(Path(tempfile.gettempdir(), *["a folder"] * 12))
+        with patch.object(memory_section, "older_copies", return_value=[long]):
+            self.page.apply({**settings.load(), "models_dir": long})
+            memory = self.section("Memory")
+            wait(self, lambda: memory.erase.isVisible())
+            memory._ask()
+        for section in self.page.sections:
+            self.section(section.name)
+            QTest.qWait(20)
+            self.assertLessEqual(section.widget().width(), section.viewport().width(), section.name)
+        self.assertEqual(self.page.names.verticalScrollBar().maximum(), 0)
+
     def test_every_persona_is_described(self):
         self.assertEqual(tuple(PERSONAS), settings.SETTINGS["persona"].choices)
 
@@ -426,6 +445,147 @@ class SettingsTest(WindowTest):
         self.core.vault.side_effect = OSError("locked")
         memory = self.section("Memory")
         wait(self, lambda: "cannot be read now (locked)" in memory.recent.text())
+
+    def test_only_models_that_can_see_are_offered_for_the_screen(self):
+        found = {"small": SimpleNamespace(mmproj=None), "gemma": SimpleNamespace(mmproj="eyes.gguf")}
+        settings.update(chat_model="gone")
+        with patch.object(models_section, "find_models", return_value=found), \
+                patch.object(models_section, "missing", return_value=[]):
+            self.page.apply(settings.load())
+            self.section("Models")
+        texts = [[choice.itemText(i) for i in range(choice.count())]
+                 for choice in (self.control("chat_model"), self.control("vision_model"))]
+        self.assertEqual(texts, [["Standard", "small", "gemma", "gone (moved or deleted)"], ["Standard", "gemma"]])
+        self.assertEqual(self.control("chat_model").currentText(), "gone (moved or deleted)")
+
+    def test_a_model_is_added_through_a_file_dialog(self):
+        models = self.section("Models")
+        with tempfile.TemporaryDirectory() as folder:
+            for name, content in (("Mine.gguf", b"GGUF"), ("notes.gguf", b"text")):
+                path = Path(folder, name)
+                path.write_bytes(content)
+                with patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "")):
+                    models._add()
+                if content == b"GGUF":
+                    self.assertEqual(models.note.text(), "Added mine. You can choose it above.")
+                    self.assertNotEqual(self.control("chat_model").findData("mine"), -1)
+                else:
+                    self.assertIn("is not a GGUF model", models.note.text())
+
+    def test_the_models_folder_says_that_a_restart_is_needed(self):
+        models = self.section("Models")
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(QFileDialog, "getExistingDirectory", return_value=folder):
+                models._choose_folder()
+            self.assertEqual(settings.load()["models_dir"], folder)
+            self.assertIn("Restart Markus", models.folder_note.text())
+            self.assertTrue(models.standard.isVisible())
+        models.standard.click()
+        self.assertEqual(settings.load()["models_dir"], "")
+
+    def apps(self):
+        found = [App("Notepad", "notepad"), App("Paint", "paint")]
+        patcher = patch.object(app_finder, "_start_apps", found)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        section = self.section("Apps")
+        wait(self, lambda: section.list.count() == 2)
+        return section
+
+    def names(self, section):
+        return [section.list.item(i).text() for i in range(section.list.count())]
+
+    def test_apps_can_be_found_opened_and_blocked(self):
+        section = self.apps()
+        section.search.setText("PAI")
+        self.assertEqual(self.names(section), ["Paint"])
+        self.assertFalse(section.actions.isVisible())
+        section.list.setCurrentRow(0)
+        self.assertFalse(section.remove.isVisible())
+        with patch.object(app_finder, "_start") as start:
+            section.open.click()
+            wait(self, lambda: section.note.text() == "Opening Paint.")
+        start.assert_called_once()
+        section.block.click()
+        wait(self, lambda: self.names(section) == ["Paint (blocked)"])
+        self.assertEqual((settings.load()["blocked_apps"], section.block.text()), (["Paint"], "Allow app"))
+        section.block.click()
+        wait(self, lambda: self.names(section) == ["Paint"])
+        section.search.setText("xyz")
+        self.assertEqual(self.names(section), ["No app has this in its name"])
+        self.assertIsNone(section._chosen())
+
+    def test_an_app_is_added_and_removed(self):
+        section = self.apps()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "game_x64.exe")
+            path.touch()
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "")):
+                section.browse.click()
+            self.assertEqual(section.new_name.text(), "game_x64")
+            section.new_name.setText("My game")
+            QTest.keyClick(section.new_name, Qt.Key.Key_Return)
+            wait(self, lambda: "My game (added by you)" in self.names(section))
+            self.assertEqual(settings.load()["custom_apps"], {"My game": str(path)})
+        section.list.setCurrentRow(0)
+        section.remove.click()
+        wait(self, lambda: self.names(section) == ["Notepad", "Paint"])
+
+    def test_a_list_that_cannot_be_read_is_explained(self):
+        with patch.object(app_finder, "list_apps", side_effect=app_finder.AppError("Windows did not give me its list.")):
+            section = self.section("Apps")
+            wait(self, lambda: section.note.text() == "Windows did not give me its list.")
+
+
+class DownloadTest(WindowTest):
+    def panel(self, *fetches):
+        self.left = [Part(f"Part {n}", 3 * 10**9, fetch) for n, fetch in enumerate(fetches, 1)]
+        panel = DownloadPanel(lambda: list(self.left))
+        panel.refresh()
+        panel.show()
+        self.addCleanup(panel.close)
+        return panel
+
+    def arrive(self, on_progress, cancelled):
+        on_progress(1.5 * 10**9, 3 * 10**9)
+        self.left.pop(0)
+
+    def test_everything_missing_is_downloaded_in_turn(self):
+        panel, ends = self.panel(self.arrive, self.arrive), []
+        panel.finished.connect(lambda: ends.append(1))
+        self.assertEqual((panel.what.text(), panel.button.text()), ("Part 1, 3.0 GB\nPart 2, 3.0 GB", "Download 6.0 GB"))
+        panel.button.click()
+        wait(self, lambda: ends)
+        self.assertEqual((panel.note.text(), panel.button.isVisible()), ("Everything is downloaded.", False))
+
+    def test_pause_waits_for_the_download_to_stop_before_it_can_continue(self):
+        stopped = threading.Event()
+
+        def slow(on_progress, cancelled):
+            on_progress(10**9, 3 * 10**9)
+            while not cancelled():
+                time.sleep(0.01)
+            stopped.wait(5)
+            raise DownloadError("Download stopped.")
+
+        panel = self.panel(slow)
+        panel.button.click()
+        wait(self, lambda: panel.note.text() == "Part 1: 1.0 GB of 3.0 GB")
+        self.assertEqual((panel.bar.value(), panel.button.text()), (333, "Pause download"))
+        panel.button.click()
+        panel.button.click()
+        self.assertEqual(panel.button.text(), "Pausing...")
+        stopped.set()
+        wait(self, lambda: panel.button.text() == "Continue download")
+        self.left[0] = self.left[0]._replace(fetch=self.arrive)
+        panel.button.click()
+        wait(self, lambda: panel.note.text() == "Everything is downloaded.")
+
+    def test_a_failure_is_explained_and_can_be_tried_again(self):
+        panel = self.panel(Mock(side_effect=DownloadError("Markus cannot reach example.com.")))
+        panel.button.click()
+        wait(self, lambda: panel.button.text() == "Try again")
+        self.assertEqual((panel.note.text(), panel.note.objectName()), ("Markus cannot reach example.com.", "problem"))
 
 
 class FakeCore:

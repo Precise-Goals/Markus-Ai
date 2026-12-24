@@ -6,10 +6,12 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QStackedWidget, QV
 import settings
 from features.avatar import AVATARS, installed, pick
 from ui import theme
+from ui.apps_section import Apps
 from ui.face import Face
 from ui.fields import Note
 from ui.job import Job
 from ui.memory_section import Memory
+from ui.models_section import Models
 from ui.section import Section
 
 
@@ -94,7 +96,7 @@ class SettingsPage(QWidget):
         self.preview = Face()
         self.preview.setFixedSize(168, 144)  # so that the smallest window shows all sections
         self.preview.setAccessibleName("Preview of the face")
-        self.sections = [Look(core), Persona(core), Voice(core), Memory(core)]
+        self.sections = [Look(core), Persona(core), Voice(core), Memory(core), Models(core), Apps(core)]
         for section in self.sections:
             section.saved.connect(self.saved)
             self.names.addItem(section.name)

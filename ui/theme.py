@@ -83,6 +83,10 @@ def style_sheet(c: dict) -> str:
                                    selection-background-color: {c['chosen']}; selection-color: {c['text']}; }}
 
     QListWidget {{ border: none; outline: none; }}
+    QListWidget#framed {{ background: {c['panel']}; border: 1px solid {c['edge']}; border-radius: 10px; padding: 4px; }}
+    QListWidget#framed:focus {{ border: 2px solid {c['accent']}; padding: 3px; }}
+    QListWidget#framed::item {{ background: transparent; padding: 4px 8px; }}
+    QListWidget#framed::item:hover {{ background: {c['line']}; }}
     QListWidget::item {{ border: 2px solid transparent; border-radius: 10px; padding: 8px 12px; }}
     QListWidget::item:hover {{ background: {c['panel']}; }}
     QListWidget::item:selected {{ background: {c['chosen']}; color: {c['text']}; }}
@@ -91,6 +95,9 @@ def style_sheet(c: dict) -> str:
     QTextEdit {{ border: 2px solid transparent; border-radius: 10px;
                  selection-background-color: {c['accent']}; selection-color: {c['back']}; }}
     QTextEdit:focus {{ border-color: {c['line']}; }}
+
+    QProgressBar {{ background: {c['line']}; border: none; border-radius: 3px; max-height: 6px; }}
+    QProgressBar::chunk {{ background: {c['accent']}; border-radius: 3px; }}
 
     QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
     QScrollBar::handle:vertical {{ background: {c['edge']}; border-radius: 3px; min-height: 32px; margin: 0 2px; }}

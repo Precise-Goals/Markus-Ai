@@ -44,9 +44,10 @@ class Choice(QComboBox):
         self.activated.connect(lambda _: self.picked.emit(self.currentData()))
 
     def set_choices(self, choices):
+        """choices can also be a dict with the name of each choice."""
         self.clear()
         for choice in choices:
-            self.addItem(spoken(choice), choice)
+            self.addItem(choices[choice] if isinstance(choices, dict) else spoken(choice), choice)
 
     def show_value(self, value):
         self.setCurrentIndex(self.findData(value))
@@ -152,7 +153,7 @@ class Field(QWidget):
         super().__init__()
         self.key, self._title, self._help = key, title, help
         self._value, self._wrong = None, False
-        self.control = control or control_for(key)
+        self.control = control_for(key) if control is None else control  # an empty list counts as false
         self.control.setAccessibleName(title)
         self.control.picked.connect(self._save)
         if isinstance(self.control, (Line, Notes)):
