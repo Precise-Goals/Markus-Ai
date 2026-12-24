@@ -617,7 +617,7 @@ class AgentRuntimeWorker(QThread):
     """
     Dedicated background thread orchestrating MarkusCore:
       - Initializes Voice, Brain (Qwen 1.5B GGUF), Ear (Silero VAD + Whisper), Router
-      - Intercepts audio events and emits signals to the PyQt GUI
+      - Passes the events of the core on as signals to the PyQt GUI
       - Keeps microphone streaming alive via self.core.start()
     """
 
@@ -639,60 +639,26 @@ class AgentRuntimeWorker(QThread):
         try:
             from markus_core import MarkusCore
 
-            # 1. Initialize complete offline pipeline within 4GB budget
-            self.core = MarkusCore()
-
-            # 2. Intercept audio callbacks to update UI live
-            orig_speech_heard = self.core._on_speech_heard
-
-            def hooked_speech_heard(transcript: str):
-                self.state_changed.emit(VisualizerState.THINKING)
-                self.speech_heard.emit(transcript)
-                orig_speech_heard(transcript)
-                self.pipeline_finished.emit()
-                self.state_changed.emit(VisualizerState.LISTENING)
-
-            self.core.ear.on_transcript = hooked_speech_heard
-
-            # 3. Intercept Voice Synthesis & Playback (SPEAKING state)
-            orig_speak = self.core.voice.speak
-
-            def hooked_speak(text: str):
-                self.state_changed.emit(VisualizerState.SPEAKING)
-                self.agent_speaking.emit(text)
-                orig_speak(text)
-                self.state_changed.emit(VisualizerState.LISTENING)
-
-            self.core.voice.speak = hooked_speak
-
-            orig_stream_and_play = self.core.voice.stream_and_play
-
-            def hooked_stream_and_play(token_generator):
-                self.state_changed.emit(VisualizerState.SPEAKING)
-                orig_stream_and_play(token_generator)
-                self.state_changed.emit(VisualizerState.LISTENING)
-
-            self.core.voice.stream_and_play = hooked_stream_and_play
-
-            # 4. Wire Ear Listening State Updates
-            def hooked_listening_state(is_listening: bool):
-                if is_listening:
-                    self.state_changed.emit(VisualizerState.LISTENING)
-                else:
-                    self.state_changed.emit(VisualizerState.STANDBY)
-
-            self.core.ear.on_listening_state = hooked_listening_state
-
+            self.core = MarkusCore(self._on_event)
             self.status_update.emit("ONLINE")
             self.core_ready.emit()
-            self.state_changed.emit(VisualizerState.LISTENING)
 
-            # 5. Start audio capture event loop (keeps listening alive!)
+            # Start audio capture event loop (keeps listening alive!)
             self.core.start()
 
         except Exception as e:
             self.status_update.emit(f"OFFLINE ({e})")
             self.state_changed.emit(VisualizerState.STANDBY)
+
+    def _on_event(self, kind: str, value: str):
+        if kind == "state":
+            self.state_changed.emit(value)
+            if value == VisualizerState.LISTENING:
+                self.pipeline_finished.emit()
+        elif kind == "heard":
+            self.speech_heard.emit(value)
+        elif kind == "answer":
+            self.agent_speaking.emit(value)
 
     def stop(self):
         self._running = False

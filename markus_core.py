@@ -40,7 +40,10 @@ class MarkusCore:
     Coordinates all decoupled subsystems via non-blocking producer-consumer queues.
     """
 
-    def __init__(self):
+    def __init__(self, on_event=lambda kind, value: None):
+        """on_event hears about each "state" (LISTENING, THINKING, SPEAKING or STANDBY), what was "heard"
+        and each "answer"."""
+        self.on_event = on_event
         print_banner()
 
         gpu = gpu_memory()
@@ -75,6 +78,8 @@ class MarkusCore:
         s = settings.load()
         words = greeting(s, time.localtime().tm_hour)
         safe_print(f"{s['ai_name']}: {words}")
+        self.on_event("state", "SPEAKING")
+        self.on_event("answer", words)
         try:
             self.voice.speak(words)
         except Exception:
@@ -82,6 +87,7 @@ class MarkusCore:
 
     def _on_listening_state_change(self, is_listening: bool):
         """Callback for STT listening state updates."""
+        self.on_event("state", "LISTENING" if is_listening else "STANDBY")
         if is_listening:
             safe_print("[READY 🟢] Listening...", end="\n")
         else:
@@ -101,7 +107,8 @@ class MarkusCore:
 
         # 1. Pause microphone capture during execution
         self.ear.pause()
-
+        self.on_event("heard", clean_transcript)
+        self.on_event("state", "THINKING")
 
         try:
             # 2. Let the model pick a tool, and run it
@@ -111,6 +118,8 @@ class MarkusCore:
                 result = Result(say=str(problem))
             if result.say:
                 safe_print(f"Markus: {result.say}")
+                self.on_event("state", "SPEAKING")
+                self.on_event("answer", result.say)
                 self.voice.speak(result.say)
                 self.memory.record_interaction_async(clean_transcript, result.say)
                 return
@@ -127,6 +136,7 @@ class MarkusCore:
 
             def token_stream_tee():
                 """Feeds tokens to stdout and TTS generator simultaneously."""
+                self.on_event("state", "SPEAKING")
                 for token in self.brain.answer(clean_transcript, context, picture=result.picture):
                     safe_print(token, end="")
                     response_tokens.append(token)
@@ -140,6 +150,7 @@ class MarkusCore:
 
             # 5. Background Asynchronous Memory Transaction Logging
             if full_response:
+                self.on_event("answer", full_response)
                 self.memory.record_interaction_async(clean_transcript, full_response)
 
         except Exception as e:
