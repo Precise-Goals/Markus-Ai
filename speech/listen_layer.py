@@ -38,6 +38,7 @@ class MarkusEar:
         self,
         on_transcript: Optional[Callable[[str], None]] = None,
         on_listening_state: Optional[Callable[[bool], None]] = None,
+        on_level: Callable[[float], None] = lambda level: None,
     ):
         self.on_transcript = on_transcript
         self.on_listening_state = on_listening_state
@@ -47,6 +48,7 @@ class MarkusEar:
             on_listening=self._handle_listening,
             on_heard=self._handle_heard,
             on_sleep=self._handle_sleep,
+            on_level=on_level,
         )
 
     def _handle_listening(self):

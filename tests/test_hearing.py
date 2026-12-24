@@ -40,6 +40,29 @@ class HearingTest(unittest.TestCase):
         run_until(ear, ear._process_audio_loop, lambda: ear.speech_chunks)
         np.testing.assert_array_equal(ear.speech_chunks[-1], spoken.flatten())
 
+    def test_the_microphone_level_follows_the_voice_and_ends_at_zero(self):
+        levels = []
+        ear = make_ear(on_level=levels.append)
+        ear.vad_model = lambda audio: np.array([0.0])
+        for volume in (0.05, 0.001, 0.05):
+            ear.audio_queue.put(np.full((CHUNK_SIZE, 1), volume, dtype=np.float32))
+        run_until(ear, ear._process_audio_loop, lambda: len(levels) == 3)
+        self.assertEqual([level > 0.3 for level in levels], [True, False, True, False])
+        self.assertEqual(levels[-1], 0)
+
+    def test_the_microphone_level_is_zero_while_the_assistant_speaks(self):
+        levels = []
+
+        def report(level):
+            levels.append(level)
+            ear.muted = True
+            raise RuntimeError("the window is gone")
+
+        ear = make_ear(on_level=report)
+        ear.vad_model = lambda audio: np.array([0.0])
+        ear.audio_queue.put(np.full((CHUNK_SIZE, 1), 0.05, dtype=np.float32))
+        run_until(ear, ear._process_audio_loop, lambda: len(levels) == 2)
+        self.assertEqual((len(levels), levels[-1]), (2, 0))
 
     def test_a_microphone_that_was_unplugged_is_used_again(self):
         ear = make_ear(on_problem=Mock())

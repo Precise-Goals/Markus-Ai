@@ -39,6 +39,7 @@ from config import (
     VAD_SPEECH_CONT,
     VAD_SPEECH_START,
 )
+from speech.voice_layer import loudness
 from sysutils import safe_print, tracker
 
 # ---------------------------------------------------------
@@ -97,6 +98,7 @@ BLANK_PAUSE_SEC = 3.0            # Silence counted as one idle cycle
 MAX_BLANK_PAUSES = 3             # Idle cycles before sleeping
 LOST_AFTER_SEC = 2.0             # A working microphone sends about 30 blocks a second
 MIN_SPEECH_DURATION_SEC = 0.30   # Ignores clicks and other short noises
+MIC_FULL_VOLUME = 0.1            # RMS of a loud voice near a laptop, shown as level 1
 
 # Initial prompt to anchor Whisper towards English, Hindi, and Hinglish without foreign hallucination
 LANGUAGE_PROMPT = (
@@ -124,6 +126,7 @@ class ConversationalSTT:
         on_heard=None,
         on_sleep=None,
         on_problem=safe_print,
+        on_level=lambda level: None,  # 0..1 while the microphone listens
         model_size=MODEL_SIZE,
         device="cuda",
         compute_type="int8_float16",
@@ -132,6 +135,8 @@ class ConversationalSTT:
         self.on_heard = on_heard or (lambda text: print(f"Heard text: {text}", flush=True))
         self.on_sleep = on_sleep or (lambda: print("[Sleeping... Press any key to listen]", flush=True))
         self.on_problem = on_problem  # one sentence for the user
+        self.on_level = on_level
+        self._level = 0.0
         self.model_size = model_size
         self.device = device
         self.compute_type = compute_type
@@ -337,6 +342,15 @@ class ConversationalSTT:
             finally:
                 self.transcribe_queue.task_done()
 
+    def _report_level(self, level: float):
+        """Silence is reported once, when the microphone stops listening."""
+        if level or self._level:
+            try:
+                self.on_level(level)
+            except Exception:
+                pass  # the picture may fail, the microphone goes on
+        self._level = level
+
     def _process_audio_loop(self):
         """VAD and pause segmentation loop."""
         chunk_sec = CHUNK_SIZE / SAMPLE_RATE
@@ -352,6 +366,8 @@ class ConversationalSTT:
             try:
                 chunk = self.audio_queue.get(timeout=0.05)
             except queue.Empty:
+                if self.muted:
+                    self._report_level(0.0)
                 continue
 
             audio_flat = chunk.flatten().astype(np.float32)
@@ -361,11 +377,13 @@ class ConversationalSTT:
                 is_muted = self.muted
 
             if current_state == self.STATE_SLEEPING or is_muted:
+                self._report_level(0.0)
                 continue
 
             # RMS Energy Gate
             rms_energy = float(np.sqrt(np.mean(audio_flat ** 2)))
             has_energy = rms_energy >= MIC_RMS_THRESHOLD
+            self._report_level(loudness(audio_flat, MIC_FULL_VOLUME) if has_energy else 0.0)
 
             # Silero VAD
             # The detector writes into its input, so it gets its own copy.
@@ -438,6 +456,7 @@ class ConversationalSTT:
                             else:
                                 self.state = self.STATE_LISTENING
                                 self.on_listening()
+        self._report_level(0.0)
 
     def start(self):
         """Starts the speech capture and processing loop."""

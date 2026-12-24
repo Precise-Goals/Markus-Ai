@@ -16,3 +16,4 @@ os.environ["MARKUS_DATA"] = DATA
 
 for name in ("sounddevice", "faster_whisper", "faster_whisper.vad", "edge_tts", "pynput"):
     sys.modules[name] = MagicMock()
+sys.modules["sounddevice"].PortAudioError = type("PortAudioError", (Exception,), {})
