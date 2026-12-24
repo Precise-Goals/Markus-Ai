@@ -162,3 +162,45 @@ class FramingTest(unittest.TestCase):
     def test_an_empty_picture(self):
         with self.assertRaises(ValueError):
             _view(np.zeros((9, 9, 4), np.uint8), np.zeros((9, 9, 4), np.uint8), (0, 1))
+
+
+class LifeTest(unittest.TestCase):
+    """Runs the real renderer on a pretend Live2D model."""
+
+    def renderer(self, name="haru", ids=()):
+        self.model = Mock()
+        self.model.IsMotionFinished.return_value = False
+        self.model.GetParamIds.return_value = ids
+        self.mouths = mouths = []
+
+        def draw(renderer, mouth):
+            mouths.append(mouth)
+            picture = np.full((8, 8, 4), 255, np.uint8)
+            picture[4, 4, :3] = int(mouth * 200)
+            return picture
+
+        listed = Path(tempfile.mkdtemp(dir=DATA)) / "list.json"
+        listed.write_text(json.dumps(LIST))
+        live2d = Mock(Model=Mock(return_value=self.model))
+        for patcher in (patch.object(avatar, "_opengl", lambda: (live2d, Mock(), Mock(), Mock())),
+                        patch.object(avatar, "installed", return_value=True),
+                        patch.object(avatar, "_files", return_value=[]),
+                        patch.object(avatar, "_manifest", return_value=listed),
+                        patch.object(avatar, "QOpenGLFramebufferObject"),
+                        patch.object(AvatarRenderer, "_draw", draw)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return AvatarRenderer(name, 8)
+
+    def test_the_next_idle_motion_starts_when_one_ends(self):
+        renderer = self.renderer()
+        renderer.frame(0.03)
+        self.model.StartRandomMotion.assert_not_called()
+        self.model.IsMotionFinished.return_value = True
+        renderer.frame(0.03)
+        self.model.StartRandomMotion.assert_called_once_with("Idle", 1)
+
+    def test_a_long_pause_does_not_make_her_jump(self):
+        renderer = self.renderer()
+        renderer.frame(60)
+        self.model.UpdateMotion.assert_called_once_with(0.1)

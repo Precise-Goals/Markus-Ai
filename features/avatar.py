@@ -179,7 +179,7 @@ def _view(silent: np.ndarray, speaking: np.ndarray, face: tuple[float, float]) -
 
 
 class AvatarRenderer:
-    """A live avatar, drawn off screen.
+    """A live avatar that blinks, breathes and moves.
 
     Create, use and close every renderer in the same thread, while a QGuiApplication exists."""
 
@@ -215,8 +215,19 @@ class AvatarRenderer:
         self._model.SetScale(zoom)
         self._model.SetOffset(x, y)
 
-    def frame(self) -> np.ndarray:
-        """The picture as (size, size, 4) bytes: red, green, blue and opacity."""
+    def frame(self, seconds: float) -> np.ndarray:
+        """Move on by this much time and draw: (size, size, 4) bytes of red, green, blue and opacity."""
+        seconds = min(max(seconds, 0.0), 0.1)  # after a pause, go on instead of jumping
+        model = self._model
+        model.LoadParameters()
+        if model.IsMotionFinished():
+            model.StartRandomMotion("Idle", 1)
+        model.UpdateMotion(seconds)
+        model.SaveParameters()
+        model.UpdateBlink(seconds)  # some idle motions never blink, others doze off
+        model.UpdateBreath(seconds)
+        model.UpdatePhysics(seconds)  # hair and clothes follow the head
+        model.UpdatePose(seconds)
         return self._draw(0)
 
     def _draw(self, mouth: float) -> np.ndarray:
