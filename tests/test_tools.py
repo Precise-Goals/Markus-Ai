@@ -53,6 +53,13 @@ class RunTest(unittest.TestCase):
             with self.assertRaisesRegex(ToolError, "I can't do that yet"):
                 run(name, "C:\\")
 
+    def test_remembers_a_fact(self):
+        self.assertEqual(run("remember", "The user has a dog  named Bruno").say,
+                         "Okay, I'll remember this: The user has a dog named Bruno")
+        self.assertEqual(settings.load()["facts"], ["The user has a dog named Bruno"])
+        with self.assertRaisesRegex(ToolError, "20 facts of up to 160 letters"):
+            run("remember", "x" * 161)
+
     def test_opens_an_app(self):
         apps._start_apps = None
         with start_menu({"Spotify": "Spotify.App", "Git Bash": "Bash", "Git GUI": "Gui"}), \

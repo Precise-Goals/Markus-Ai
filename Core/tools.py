@@ -9,6 +9,7 @@ import psutil
 import settings
 from Core import llama_server
 from features import apps
+from features.persona import remember
 from features.vision import capture
 from features.web_search import SearchError, perform_web_search
 from sysutils.guardian import gpu_memory
@@ -106,9 +107,20 @@ def run(name: str, argument: str) -> Result:
             return Result(context=_web_facts(argument))
         if name == "look_at_screen":
             return Result(picture=_screen())
+        if name == "remember":
+            return Result(say=_remember(argument))
     except (apps.AppError, SearchError) as problem:
         raise ToolError(str(problem)) from None
     raise ToolError("I can't do that yet.")
+
+
+def _remember(fact: str) -> str:
+    try:
+        return f"Okay, I'll remember this: {remember(fact)}"  # said in full, because the model worded it
+    except ValueError:
+        rule = settings.SETTINGS["facts"]
+        raise ToolError(f"I can remember {rule.most} facts of up to {rule.longest} letters each. Please make it "
+                        "shorter, or remove an old one in Settings, under Memory.") from None
 
 
 GB = 1024 ** 3
