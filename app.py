@@ -26,27 +26,10 @@ from contextlib import suppress
 from typing import List, Optional
 
 import psutil
-from PyQt6.QtCore import (
-    QPoint,
-    Qt,
-    QThread,
-    pyqtSignal,
-)
-from PyQt6.QtGui import (
-    QCloseEvent,
-    QColor,
-    QIcon,
-    QKeyEvent,
-    QMouseEvent,
-    QPainter,
-    QPainterPath,
-    QPaintEvent,
-    QPen,
-    QPixmap,
-)
+from PyQt6.QtCore import QEvent, Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -60,7 +43,9 @@ from PyQt6.QtWidgets import (
 import settings
 from config import ASSETS_DIR, MODELS_DIR
 from ui import theme
+from ui.settings_page import SettingsPage
 from ui.talk import TalkPage
+from ui.titlebar import TitleBar
 
 # Required Local Models for Offline JARVIS Pipeline (Cryptographically Verified)
 REQUIRED_MODELS = {
@@ -95,137 +80,6 @@ REQUIRED_MODELS = {
         ],
     },
 }
-
-# ------------------------------------------------------------------------------
-# NATIVE WINDOWS 11 / MODERN CAPTION BUTTONS
-# ------------------------------------------------------------------------------
-class CaptionType:
-    THEME = "THEME"
-    MINIMIZE = "MINIMIZE"
-    MAXIMIZE = "MAXIMIZE"
-    RESTORE = "RESTORE"
-    CLOSE = "CLOSE"
-
-
-class WindowCaptionButton(QPushButton):
-    """
-    Pixel-perfect native Windows 11 caption button:
-      - 0-margin flush corner alignment
-      - Crisp 1px vector-rendered geometry (no font artifacts)
-      - Native hover and pressed states (including Windows red on close)
-    """
-
-    def __init__(self, btn_type: str, parent=None, is_dark_mode: bool = True):
-        super().__init__(parent)
-        self.btn_type = btn_type
-        self.is_dark_mode = is_dark_mode
-        self.setFixedSize(46, 32)
-        self.setCursor(Qt.CursorShape.ArrowCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setStyleSheet("border: none; margin: 0; padding: 0;")
-        self._hovered = False
-        self._pressed = False
-
-    def enterEvent(self, event):
-        self._hovered = True
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        self._hovered = False
-        self._pressed = False
-        self.update()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._pressed = True
-            self.update()
-        super().mousePressEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._pressed = False
-            self.update()
-        super().mouseReleaseEvent(event)
-
-    def set_theme(self, is_dark_mode: bool):
-        self.is_dark_mode = is_dark_mode
-        self.update()
-
-    def set_type(self, btn_type: str):
-        self.btn_type = btn_type
-        self.update()
-
-    def paintEvent(self, event: QPaintEvent):
-        painter = QPainter(self)
-        w = self.width()
-        h = self.height()
-        cx = w // 2
-        cy = h // 2
-
-        # 1. Background Fill on Hover / Press
-        if self.btn_type == CaptionType.CLOSE:
-            if self._pressed:
-                painter.fillRect(0, 0, w, h, QColor(196, 43, 28))
-            elif self._hovered:
-                painter.fillRect(0, 0, w, h, QColor(232, 17, 35))
-        else:
-            if self._pressed:
-                bg = QColor(255, 255, 255, 35) if self.is_dark_mode else QColor(0, 0, 0, 30)
-                painter.fillRect(0, 0, w, h, bg)
-            elif self._hovered:
-                bg = QColor(255, 255, 255, 20) if self.is_dark_mode else QColor(0, 0, 0, 18)
-                painter.fillRect(0, 0, w, h, bg)
-
-        # 2. Vector Icon Color
-        if self.btn_type == CaptionType.CLOSE and self._hovered:
-            icon_color = QColor(255, 255, 255)
-        else:
-            icon_color = QColor(245, 245, 247) if self.is_dark_mode else QColor(29, 29, 31)
-
-        pen = QPen(icon_color, 1)
-        painter.setPen(pen)
-
-        # 3. Vector Rendering
-        if self.btn_type == CaptionType.MINIMIZE:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            painter.drawLine(cx - 5, cy, cx + 5, cy)
-
-        elif self.btn_type == CaptionType.MAXIMIZE:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(cx - 5, cy - 5, 9, 9)
-
-        elif self.btn_type == CaptionType.RESTORE:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(cx - 3, cy - 5, 7, 7)
-            painter.drawRect(cx - 5, cy - 3, 7, 7)
-
-        elif self.btn_type == CaptionType.CLOSE:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.drawLine(cx - 4, cy - 4, cx + 4, cy + 4)
-            painter.drawLine(cx + 4, cy - 4, cx - 4, cy + 4)
-
-        elif self.btn_type == CaptionType.THEME:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            if self.is_dark_mode:
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawEllipse(cx - 3, cy - 3, 6, 6)
-                painter.drawLine(cx, cy - 6, cx, cy - 5)
-                painter.drawLine(cx, cy + 5, cx, cy + 6)
-                painter.drawLine(cx - 6, cy, cx - 5, cy)
-                painter.drawLine(cx + 5, cy, cx + 6, cy)
-            else:
-                painter.setBrush(icon_color)
-                path = QPainterPath()
-                path.addEllipse(cx - 4, cy - 5, 9, 9)
-                sub_path = QPainterPath()
-                sub_path.addEllipse(cx - 2, cy - 6, 8, 8)
-                crescent = path.subtracted(sub_path)
-                painter.fillPath(crescent, icon_color)
-
 
 # ------------------------------------------------------------------------------
 # RESUMABLE MODEL ASSET DOWNLOAD WORKER (WITH PAUSE & RESUME CONTROLS)
@@ -436,100 +290,6 @@ class CoreThread(QThread):
         """Listen again after a long silence."""
         if self.core and self.core.ear:
             self.core.ear.resume()
-
-
-# ------------------------------------------------------------------------------
-# WINDOW HEADER WITH FLUSH NATIVE CONTROLS
-# ------------------------------------------------------------------------------
-class WindowHeader(QFrame):
-    """
-    Clean borderless header:
-      - Left  : ◉ Markus.
-      - Right : [Theme Toggle] [Minimize] [Maximize] [Close]
-                Flush against the top-right corner with 0 margins,
-                matching modern native title bars.
-    """
-
-    theme_toggled = pyqtSignal()
-
-    def __init__(self, parent: QWidget, is_dark_mode: bool = True):
-        super().__init__(parent)
-        self.parent_window = parent
-        self.is_dark_mode = is_dark_mode
-        self.setFixedHeight(32)
-        self.setStyleSheet("background-color: transparent; border: none; margin: 0; padding: 0;")
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(18, 0, 0, 0)
-        layout.setSpacing(0)
-
-        # Left Branding: Logo + Markus.
-        logo_png = os.path.join(ASSETS_DIR, "logo.png")
-        if os.path.exists(logo_png):
-            self.logo_icon = QLabel()
-            pix = QPixmap(logo_png).scaled(
-                18, 18, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-            )
-            self.logo_icon.setPixmap(pix)
-            self.logo_icon.setStyleSheet("background: transparent; border: none; margin-right: 6px;")
-            layout.addWidget(self.logo_icon)
-
-        self.logo_label = QLabel("Markus.")
-        self.logo_label.setStyleSheet("font-size: 14px; font-weight: 600; letter-spacing: -0.2px;")
-        layout.addWidget(self.logo_label)
-
-        layout.addStretch()
-
-        # 1. Theme Toggle Button
-        self.theme_btn = WindowCaptionButton(CaptionType.THEME, self, is_dark_mode=self.is_dark_mode)
-        self.theme_btn.setToolTip("Toggle Theme (Dark / Light)")
-        self.theme_btn.clicked.connect(self._on_theme_toggle)
-        layout.addWidget(self.theme_btn)
-
-        # 2. Minimize Button
-        self.min_btn = WindowCaptionButton(CaptionType.MINIMIZE, self, is_dark_mode=self.is_dark_mode)
-        self.min_btn.setToolTip("Minimize")
-        self.min_btn.clicked.connect(self.parent_window.showMinimized)
-        layout.addWidget(self.min_btn)
-
-        # 3. Maximize / Restore Button
-        self.max_btn = WindowCaptionButton(CaptionType.MAXIMIZE, self, is_dark_mode=self.is_dark_mode)
-        self.max_btn.setToolTip("Maximize / Restore")
-        self.max_btn.clicked.connect(self._toggle_maximize)
-        layout.addWidget(self.max_btn)
-
-        # 4. Close Button
-        self.close_btn = WindowCaptionButton(CaptionType.CLOSE, self, is_dark_mode=self.is_dark_mode)
-        self.close_btn.setToolTip("Close")
-        self.close_btn.clicked.connect(self.parent_window.close)
-        layout.addWidget(self.close_btn)
-
-        self._apply_theme()
-
-    def _toggle_maximize(self):
-        if self.parent_window.isMaximized():
-            self.parent_window.showNormal()
-            self.max_btn.set_type(CaptionType.MAXIMIZE)
-        else:
-            self.parent_window.showMaximized()
-            self.max_btn.set_type(CaptionType.RESTORE)
-
-    def _on_theme_toggle(self):
-        self.is_dark_mode = not self.is_dark_mode
-        self._apply_theme()
-        self.theme_toggled.emit()
-
-    def set_theme(self, is_dark_mode: bool):
-        self.is_dark_mode = is_dark_mode
-        self._apply_theme()
-
-    def _apply_theme(self):
-        text_color = "#F5F5F7" if self.is_dark_mode else "#1D1D1F"
-        self.logo_label.setStyleSheet(f"color: {text_color}; font-size: 14px; font-weight: 600; letter-spacing: -0.2px;")
-        self.theme_btn.set_theme(self.is_dark_mode)
-        self.min_btn.set_theme(self.is_dark_mode)
-        self.max_btn.set_theme(self.is_dark_mode)
-        self.close_btn.set_theme(self.is_dark_mode)
 
 
 # ------------------------------------------------------------------------------
@@ -837,159 +597,143 @@ class AssetVerificationView(QWidget):
         self.progress_label.setText(err_msg)
 
 
-# ------------------------------------------------------------------------------
-# MAIN APPLICATION CONTROLLER
-# ------------------------------------------------------------------------------
-class MarkusApp(QWidget):
-    """Single-File Standalone PyQt6 Application Controller for Project Markus."""
+BORDER = 5  # pixels around the window that change its size when dragged
+
+
+class MarkusWindow(QWidget):
+    """The frame around the pages."""
 
     def __init__(self):
         super().__init__()
+        self.setWindowTitle("Markus")
+        self.setWindowIcon(QIcon(os.path.join(ASSETS_DIR, "logo.png")))
+        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
+                            | Qt.WindowType.WindowMinMaxButtonsHint)
+        self.setMinimumSize(820, 560)
+        self.resize(1020, 720)
+        self.setMouseTracking(True)
+
+        self.core = CoreThread()
+        self.title_bar, self.pages = TitleBar(self), QStackedWidget()
+        self.talk, self.settings_page = TalkPage(), SettingsPage(self.core)
+        self.title_bar.settings_clicked.connect(self.toggle_settings)
+        self.title_bar.theme_clicked.connect(self.toggle_theme)
+        self.settings_page.closed.connect(self.toggle_settings)
+        self.settings_page.saved.connect(self.apply)
+        self.core.event.connect(self.talk.on_event)
+        for page in (self.talk, self.settings_page):
+            self.pages.addWidget(page)
+        QShortcut(QKeySequence("Ctrl+,"), self, self.toggle_settings)
+
+        inside = QWidget()
+        inside.setCursor(Qt.CursorShape.ArrowCursor)
+        lines = QVBoxLayout(inside)
+        lines.setContentsMargins(0, 0, 0, 0)
+        lines.setSpacing(0)
+        lines.addWidget(self.title_bar)
+        lines.addWidget(self.pages)
+        frame = QVBoxLayout(self)
+        frame.setContentsMargins(BORDER, BORDER, BORDER, BORDER)
+        frame.addWidget(inside)
+
         s = settings.load()
-        self.font_family = QApplication.font().family()
-        self.is_dark_mode = s["theme"] == "dark"
-
-        # Borderless Minimalist Canvas Configuration
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
-        self.resize(1020, 680)
-        self._center_on_screen()
-
-        # Application Window Icon
-        logo_png = os.path.join(ASSETS_DIR, "logo.png")
-        if os.path.exists(logo_png):
-            self.setWindowIcon(QIcon(logo_png))
-
-        self._drag_pos = QPoint()
-
-        root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(0, 0, 0, 0)
-        root_layout.setSpacing(0)
-
-        # Flush Modern Windows Titlebar Header
-        self.header = WindowHeader(self, is_dark_mode=self.is_dark_mode)
-        self.header.theme_toggled.connect(self._on_theme_toggled)
-        root_layout.addWidget(self.header)
-
-        # Screen State Stack
-        self.stack = QStackedWidget(self)
-        root_layout.addWidget(self.stack)
-
-        self.username = s["username"]
-        missing_models = self._check_missing_models()
-
-        if not self.username:
-            self.onboarding_view = OnboardingView(self.font_family, is_dark_mode=self.is_dark_mode)
-            self.onboarding_view.user_identified.connect(self._on_user_identified)
-            self.stack.addWidget(self.onboarding_view)
-            self.stack.setCurrentWidget(self.onboarding_view)
-        elif missing_models:
-            self.asset_view = AssetVerificationView(self.font_family, missing_models, is_dark_mode=self.is_dark_mode)
-            self.asset_view.assets_ready.connect(self._on_assets_ready)
-            self.stack.addWidget(self.asset_view)
-            self.stack.setCurrentWidget(self.asset_view)
+        self.apply(s)
+        self.home = self.talk
+        missing = self._check_missing_models()
+        if not s["username"]:
+            self.home = OnboardingView(self.font().family(), s["theme"] == "dark")
+            self.home.user_identified.connect(self._on_user_identified)
+            self.pages.addWidget(self.home)
+        elif missing:
+            self._show_downloads(missing)
         else:
-            self._show_talk()
+            self.core.start()
+        self.pages.setCurrentWidget(self.home)
 
-        self._apply_global_theme()
-
-    def _center_on_screen(self):
-        screen = QApplication.primaryScreen()
-        if screen:
-            geo = screen.availableGeometry()
-            x = (geo.width() - self.width()) // 2
-            y = (geo.height() - self.height()) // 2
-            self.move(x, y)
-
-    def _on_theme_toggled(self):
-        self.is_dark_mode = self.header.is_dark_mode
-        settings.update(theme="dark" if self.is_dark_mode else "light")
-        self._apply_global_theme()
-
-    def _apply_global_theme(self):
-        s = settings.load()
+    def apply(self, s: dict):
+        """Show these settings everywhere."""
         self.setStyleSheet(theme.style_sheet(theme.colors(s)))
-        if hasattr(self, "talk"):
-            self.talk.apply(s)
-        if hasattr(self, "onboarding_view") and self.onboarding_view:
-            self.onboarding_view.set_theme(self.is_dark_mode)
-        if hasattr(self, "asset_view") and self.asset_view:
-            self.asset_view.set_theme(self.is_dark_mode)
-
+        for part in (self.title_bar, self.talk, self.settings_page):
+            part.apply(s)
 
     def _check_missing_models(self) -> List[str]:
-        missing = []
-        for filename, spec in REQUIRED_MODELS.items():
-            valid = False
-            for path in spec["alt_paths"]:
-                if os.path.exists(path) and os.path.getsize(path) == spec["size_bytes"]:
-                    valid = True
-                    break
-            if not valid:
-                missing.append(filename)
-        return missing
+        return [name for name, spec in REQUIRED_MODELS.items()
+                if not any(os.path.exists(path) and os.path.getsize(path) == spec["size_bytes"]
+                           for path in spec["alt_paths"])]
 
     def _on_user_identified(self, username: str):
-        self.username = settings.update(username=username)["username"]
-        missing_models = self._check_missing_models()
-        if missing_models:
-            self.asset_view = AssetVerificationView(self.font_family, missing_models, is_dark_mode=self.is_dark_mode)
-            self.asset_view.assets_ready.connect(self._on_assets_ready)
-            self.stack.addWidget(self.asset_view)
-            self.stack.setCurrentWidget(self.asset_view)
+        self.apply(settings.update(username=username))
+        missing = self._check_missing_models()
+        if missing:
+            self._show_downloads(missing)
         else:
-            self._show_talk()
+            self._on_assets_ready()
+
+    def _show_downloads(self, missing: List[str]):
+        self.home = AssetVerificationView(self.font().family(), missing, settings.load()["theme"] == "dark")
+        self.home.assets_ready.connect(self._on_assets_ready)
+        self.pages.addWidget(self.home)
+        self.pages.setCurrentWidget(self.home)
 
     def _on_assets_ready(self):
-        self._show_talk()
+        self.home = self.talk
+        self.pages.setCurrentWidget(self.talk)
+        self.core.start()
 
-    def _show_talk(self):
-        self.talk = TalkPage()
-        self.talk.apply(settings.load())
-        self.stack.addWidget(self.talk)
-        self.stack.setCurrentWidget(self.talk)
-        self.core_thread = CoreThread()
-        self.core_thread.event.connect(self.talk.on_event)
-        self.core_thread.start()
+    def toggle_settings(self):
+        opening = self.pages.currentWidget() is not self.settings_page
+        self.pages.setCurrentWidget(self.settings_page if opening else self.home)
+        (self.settings_page.names if opening else self.pages.currentWidget()).setFocus()
 
-    def keyPressEvent(self, event: QKeyEvent):
-        if event.key() == Qt.Key.Key_Space:
-            # Check if user is typing in a text field (e.g. Onboarding name)
-            focused = QApplication.focusWidget()
-            if isinstance(focused, QLineEdit):
-                super().keyPressEvent(event)
-                return
+    def toggle_theme(self):
+        self.apply(settings.update(theme="light" if settings.load()["theme"] == "dark" else "dark"))
 
-            # Explicitly consume Space event so it NEVER activates buttons or toggles maximize/window
-            event.accept()
-            self._wake_from_standby()
-            return
+    # ---- keys and mouse -----------------------------------------------------
 
-        super().keyPressEvent(event)
+    def keyPressEvent(self, event):
+        """Only keys that the focused control does not need arrive here."""
+        if event.key() == Qt.Key.Key_Space and self.pages.currentWidget() is self.talk and self.talk.resting:
+            self.core.wake()
 
-    def _wake_from_standby(self):
-        if hasattr(self, "talk") and self.talk.resting:
-            self.core_thread.wake()
+    def _edges(self, place) -> Qt.Edge:
+        edges = Qt.Edge(0)
+        if not self.isMaximized():
+            for edge, near in ((Qt.Edge.LeftEdge, place.x() < BORDER), (Qt.Edge.TopEdge, place.y() < BORDER),
+                               (Qt.Edge.RightEdge, place.x() >= self.width() - BORDER),
+                               (Qt.Edge.BottomEdge, place.y() >= self.height() - BORDER)):
+                if near:
+                    edges |= edge
+        return edges
 
-    def busy(self) -> bool:
-        return threading.active_count() > 1 or hasattr(self, "talk") and self.core_thread.isRunning()
+    def mouseMoveEvent(self, event):
+        edges = self._edges(event.position())
+        sides = bool(edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge))
+        ends = bool(edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge))
+        falling = edges in (Qt.Edge.LeftEdge | Qt.Edge.TopEdge, Qt.Edge.RightEdge | Qt.Edge.BottomEdge)
+        self.setCursor(Qt.CursorShape.SizeFDiagCursor if falling else Qt.CursorShape.SizeBDiagCursor if sides and ends
+                       else Qt.CursorShape.SizeHorCursor if sides else Qt.CursorShape.SizeVerCursor if ends
+                       else Qt.CursorShape.ArrowCursor)
 
-    def closeEvent(self, event: QCloseEvent):
+    def mousePressEvent(self, event):
+        edges = self._edges(event.position())
+        if event.button() == Qt.MouseButton.LeftButton and edges:
+            self.windowHandle().startSystemResize(edges)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.WindowStateChange:
+            border = 0 if self.isMaximized() else BORDER
+            self.layout().setContentsMargins(border, border, border, border)
+        super().changeEvent(event)
+
+    # ---- closing ------------------------------------------------------------
+
+    def closeEvent(self, event):
+        if self.focusWidget():
+            self.focusWidget().clearFocus()  # saves what was typed in the settings
         self.hide()
-        if hasattr(self, "talk"):
-            self.core_thread.stop()
-            self.talk.face.portrait.close_avatar()
+        self.core.stop()
+        self.talk.face.portrait.close_avatar()
         event.accept()
-
-    def mousePressEvent(self, event: QMouseEvent):
-        if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= 32:
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            event.accept()
-
-    def mouseMoveEvent(self, event: QMouseEvent):
-        if event.buttons() == Qt.MouseButton.LeftButton and not self._drag_pos.isNull():
-            self.move(event.globalPosition().toPoint() - self._drag_pos)
-            event.accept()
 
 
 def main() -> int:
@@ -997,11 +741,12 @@ def main() -> int:
 
     adopt_old_data()
     app = QApplication(sys.argv[:1])
-    app.setFont(theme.font())
-    window = MarkusApp()
+    app.setStyle("Fusion")  # follows the style sheet everywhere
+    theme.use_font(app)
+    window = MarkusWindow()
     window.show()
     code = app.exec()
-    if window.busy():
+    if window.core.isRunning() or threading.active_count() > 1:
         os._exit(code)  # Python would wait for a model that is still loading
     return code
 

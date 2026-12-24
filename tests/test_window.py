@@ -1,17 +1,24 @@
 import os
+import threading
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import numpy as np
+from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QAbstractButton, QAbstractItemView, QApplication, QLineEdit
 
+import app
+import markus_core
 import settings
 from features.avatar import AvatarError
 from ui import face, theme
 from ui.face import Face
+from ui.fields import Choice, Field, Line, Notes, Segments
 from ui.ring import REST, RadialSpectrumWidget
 from ui.talk import TalkPage
 
@@ -244,6 +251,165 @@ class TalkTest(WindowTest):
         self.assertEqual(bar.value(), 10)
         self.tell(("heard", "Stop"))
         self.assertEqual(bar.value(), bar.maximum())
+
+
+class FieldTest(WindowTest):
+    def field(self, key, **options):
+        field = Field(key, "Her name", **options)
+        field.show_value(settings.load()[key])
+        field.show()
+        self.addCleanup(field.close)
+        return field
+
+    def test_the_control_fits_the_values(self):
+        for key, kind in (("theme", Segments), ("memory", Segments), ("persona", Choice), ("ai_name", Line),
+                          ("persona_notes", Notes)):
+            self.assertIs(type(self.field(key).control), kind, key)
+
+    def test_a_choice_is_saved_at_once(self):
+        field, saved = self.field("theme"), []
+        field.saved.connect(saved.append)
+        field.control._buttons["light"].click()
+        self.assertEqual((settings.load()["theme"], saved[0]["theme"]), ("light", "light"))
+
+    def test_text_is_saved_when_the_user_is_done(self):
+        field = self.field("ai_name")
+        QTest.keyClicks(field.control, " and  Luna ")
+        self.assertEqual(settings.load()["ai_name"], "Markus")
+        QTest.keyClick(field.control, Qt.Key.Key_Return)
+        self.assertEqual((settings.load()["ai_name"], field.control.text()), ("Markus and Luna", "Markus and Luna"))
+
+    def test_what_is_wrong_appears_beside_the_field_and_leaves_with_the_next_key(self):
+        field = self.field("ai_name", help="What you call her")
+        field.control.clear()
+        QTest.keyClick(field.control, Qt.Key.Key_Return)
+        self.assertEqual((field.note.text(), field.note.objectName()), ("Her name cannot be empty.", "problem"))
+        QTest.keyClicks(field.control, "L")
+        self.assertEqual((field.note.text(), field.note.objectName()), ("What you call her", "muted"))
+        QTest.keyClick(field.control, Qt.Key.Key_Return)
+        self.assertEqual(settings.load()["ai_name"], "L")
+
+    def test_a_full_disk_is_explained(self):
+        field = self.field("theme")
+        with patch("os.replace", side_effect=OSError(28, "No space left on device")):
+            field.control._buttons["light"].click()
+        self.assertIn("could not be saved (No space left on device)", field.note.text())
+
+    def test_notes_have_a_limit(self):
+        field = self.field("persona_notes")
+        field.control.setPlainText("x" * 400)
+        self.assertEqual(len(field.control.toPlainText()), 300)
+
+    def test_the_mouse_wheel_changes_nothing(self):
+        choice = self.field("persona").control
+        turn = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, -120), Qt.MouseButton.NoButton,
+                           Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        qt.sendEvent(choice, turn)
+        self.assertEqual(choice.currentData(), "partner")
+
+
+class FakeCore:
+    """Stands in for markus_core.MarkusCore, which needs models and a microphone."""
+
+    made = None
+
+    def __init__(self, on_event):
+        FakeCore.made = self
+        self.on_event, self.asked, self.over = on_event, [], threading.Event()
+        self.memory, self.voice, self.ear = MagicMock(), MagicMock(), MagicMock()
+
+    def start(self):
+        self.on_event("state", "STANDBY")
+        self.on_event("word", "Hello.")
+        self.on_event("answer", "Hello.")
+        self.on_event("state", "LISTENING")
+        self.over.wait(10)
+
+    def shutdown(self):
+        self.over.set()
+
+
+class FrameTest(WindowTest):
+    def setUp(self):
+        super().setUp()
+        for target, name, value in ((markus_core, "MarkusCore", FakeCore),
+                                    (app.MarkusWindow, "_check_missing_models", lambda self: [])):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        settings.update(username="Asha", ai_name="Luna")
+
+    def open(self):
+        window = app.MarkusWindow()
+        window.show()
+        self.addCleanup(window.close)
+        self.wait(lambda: window.talk.status.text() == "Luna is listening")
+        return window
+
+    def wait(self, until):
+        for _ in range(100):
+            if until():
+                return
+            QTest.qWait(20)
+        self.fail("this did not happen within two seconds")
+
+    def test_the_conversation_starts_and_closing_ends_it(self):
+        window = self.open()
+        self.assertEqual(window.talk.words.toPlainText(), "Hello.")
+        self.wait(lambda: FakeAvatar.opened)
+        avatar = FakeAvatar.opened[-1]
+        started = time.monotonic()
+        window.close()
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual((FakeCore.made.over.is_set(), avatar.closed, window.core.isFinished()), (True, True, True))
+
+    def test_a_core_that_hangs_does_not_keep_the_window_open(self):
+        window = self.open()
+        with patch.object(FakeCore.made, "shutdown", lambda: time.sleep(5)):
+            started = time.monotonic()
+            window.close()
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertTrue(window.core.isRunning())
+        FakeCore.made.over.set()
+        window.core.wait(2000)
+
+    def test_settings_open_and_close_with_keys(self):
+        window = self.open()
+        window.activateWindow()
+        QTest.keyClick(window, Qt.Key.Key_Comma, Qt.KeyboardModifier.ControlModifier)
+        self.assertIs(window.pages.currentWidget(), window.settings_page)
+        self.assertIs(window.focusWidget(), window.settings_page.names)
+        QTest.keyClick(window.settings_page.names, Qt.Key.Key_Escape)
+        self.assertIs(window.pages.currentWidget(), window.talk)
+
+    def test_the_theme_button_is_remembered(self):
+        window = self.open()
+        window.title_bar.buttons[1].click()
+        self.assertEqual(settings.load()["theme"], "light")
+        self.assertIn(theme.LIGHT["back"], window.styleSheet())
+        self.assertTrue(window.settings_page.sections[0].fields[0].control._buttons["light"].isChecked())
+
+    def test_space_wakes_her_only_when_she_rests(self):
+        window = self.open()
+        QTest.keyClick(window, Qt.Key.Key_Space)
+        FakeCore.made.ear.resume.assert_not_called()
+        window.talk.on_event("state", "STANDBY")
+        QTest.keyClick(window, Qt.Key.Key_Space)
+        FakeCore.made.ear.resume.assert_called_once_with()
+
+    def test_every_border_resizes(self):
+        window = self.open()
+        right, bottom = window.width() - 1, window.height() - 1
+        for x, y, edges in ((1, 300, Qt.Edge.LeftEdge), (right, bottom, Qt.Edge.RightEdge | Qt.Edge.BottomEdge),
+                            (300, 1, Qt.Edge.TopEdge), (300, 300, Qt.Edge(0))):
+            self.assertEqual(window._edges(QPointF(x, y)), edges)
+
+    def test_everything_can_be_named_by_a_screen_reader(self):
+        window = self.open()
+        for control in window.findChildren(QAbstractButton) + window.findChildren(QLineEdit) + \
+                window.findChildren(QAbstractItemView):
+            if control.focusPolicy() != Qt.FocusPolicy.NoFocus:
+                self.assertTrue(control.accessibleName() or getattr(control, "text", str)(), control)
 
 
 if __name__ == "__main__":

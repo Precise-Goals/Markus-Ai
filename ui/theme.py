@@ -19,13 +19,15 @@ def colors(s: dict) -> dict:
     return DARK if s["theme"] == "dark" else LIGHT
 
 
-def font() -> QFont:
+def use_font(app):
     """Poppins, which ships with Markus, and the Windows font for the scripts it lacks."""
     for path in glob.glob(os.path.join(FONTS_DIR, "*.ttf")):
         QFontDatabase.addApplicationFont(path)
     chosen = QFont(["Poppins", "Nirmala UI", "Segoe UI"])
     chosen.setPixelSize(14)
-    return chosen
+    app.setFont(chosen)
+    for kind in ("QAbstractItemView", "QTipLabel"):  # Windows gives these a font of their own
+        app.setFont(chosen, kind)
 
 
 def console_font() -> QFont:
@@ -51,6 +53,8 @@ def style_sheet(c: dict) -> str:
     QLabel#muted, QLabel#status, QLabel#clock {{ color: {c['muted']}; }}
     QLabel#clock {{ font-size: 16px; }}
     QLabel#title {{ font-size: 32px; font-weight: 300; }}
+    QLabel#heading {{ font-size: 24px; font-weight: 300; }}
+    QLabel#field, QLabel#brand {{ font-weight: 500; }}
     QLabel#problem {{ color: {c['danger']}; }}
 
     QPushButton {{ background: {c['panel']}; border: 2px solid {c['line']}; border-radius: 18px;
@@ -62,10 +66,21 @@ def style_sheet(c: dict) -> str:
     QPushButton#main:hover {{ background: {c['muted']}; border-color: {c['muted']}; }}
     QPushButton#main:focus {{ border-color: {c['accent']}; }}
     QPushButton#danger {{ color: {c['danger']}; }}
+    QPushButton:checked {{ background: {c['chosen']}; border-color: {c['accent']}; }}
+    QPushButton:checked:focus {{ border-color: {c['text']}; }}
 
-    QLineEdit {{ background: {c['panel']}; border: 1px solid {c['edge']}; border-radius: 10px; padding: 9px 13px;
+    QLineEdit, QPlainTextEdit, QComboBox {{ background: {c['panel']}; border: 1px solid {c['edge']}; border-radius: 10px; padding: 9px 13px;
                  selection-background-color: {c['accent']}; selection-color: {c['back']}; }}
-    QLineEdit:focus {{ border: 2px solid {c['accent']}; padding: 8px 12px; }}
+    QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{ border: 2px solid {c['accent']}; padding: 8px 12px; }}
+    QComboBox::drop-down {{ border: none; width: 32px; }}
+    QComboBox QAbstractItemView {{ background: {c['panel']}; border: 1px solid {c['edge']}; outline: none;
+                                   selection-background-color: {c['chosen']}; selection-color: {c['text']}; }}
+
+    QListWidget {{ border: none; outline: none; }}
+    QListWidget::item {{ border: 2px solid transparent; border-radius: 10px; padding: 8px 12px; }}
+    QListWidget::item:hover {{ background: {c['panel']}; }}
+    QListWidget::item:selected {{ background: {c['chosen']}; color: {c['text']}; }}
+    QListWidget:focus::item:selected {{ border-color: {c['accent']}; }}
 
     QTextEdit {{ border: 2px solid transparent; border-radius: 10px;
                  selection-background-color: {c['accent']}; selection-color: {c['back']}; }}
