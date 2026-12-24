@@ -135,6 +135,27 @@ class CliTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("PROBLEM  AI engine: The engine is missing. Run: markus-ai setup", text)
 
+    def test_one_question_prints_only_the_answer(self):
+        class Core:
+            def __init__(self, on_event, hear, speak):
+                self.on_event = on_event
+
+            def start(self):
+                self.on_event("word", "Hello.")
+                self.on_event("answer", "Hello.")
+
+            def respond(self, text):
+                for event in (("heard", text), ("mood", "happy"), ("word", "Hi "), ("word", "there."), ("answer", "Hi there.")):
+                    self.on_event(*event)
+
+            def shutdown(self):
+                pass
+
+        with patch("markus_core.MarkusCore", Core):
+            self.assertEqual(self.run_it("chat", "hello"), ("Hi there.\n", 0))
+            self.assertEqual(self.run_it("chat", "--plain", typed=["hello"]),
+                             ("Markus: Hello.\nMarkus: Hi there.\n\n", 0))
+
     def test_the_window_opens_without_a_command(self):
         with patch.object(cli, "window", return_value=0) as window:
             self.run_it()

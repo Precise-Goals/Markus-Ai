@@ -1,6 +1,7 @@
 """The markus-ai command: everything the window does, from a terminal."""
 
 import argparse
+import os
 import sys
 
 import settings
@@ -163,6 +164,69 @@ def doctor(args):
     return 1 if broken else 0
 
 
+def chat(args):
+    from features import terminal_face
+    from markus_core import MarkusCore
+
+    if args.words:
+        return _ask_once(MarkusCore, " ".join(args.words))
+    if not args.plain and sys.stdin.isatty() and sys.stdout.isatty() and terminal_face.room_for_face(*os.get_terminal_size()):
+        try:
+            return terminal_face.run(MarkusCore, hear=False)
+        except AvatarError as e:
+            print(f"{e}\nTo download what is missing, run: markus-ai setup\nFor now we talk without the face.\n")
+    return _plain_chat(MarkusCore)
+
+
+def _plain_chat(core_class):
+    """The same conversation as simple lines, for small terminals, pipes and screen readers."""
+    name, over, speaking = settings.load()["ai_name"], False, False
+
+    def on_event(kind, value):
+        nonlocal over, speaking
+        if kind == "word":
+            print(value if speaking else f"{name}: {value}", end="", flush=True)
+            speaking = True
+        elif kind in ("answer", "error"):
+            if speaking:
+                print()
+            speaking = False
+            if kind == "error":
+                print(value, flush=True)
+        elif kind == "bye":
+            over = True
+
+    core = core_class(on_event, hear=False, speak=False)
+    try:
+        core.start()  # ends after the greeting, because nobody listens
+        while not over:
+            core.respond(input("> "))
+    except EOFError:  # the end of a pipe
+        print()
+    finally:
+        core.shutdown()
+
+
+def _ask_once(core_class, question: str) -> int:
+    problems = []
+
+    def on_event(kind, value):
+        if kind == "word":
+            print(value, end="", flush=True)
+        elif kind == "error":
+            problems.append(value)
+
+    core = core_class(on_event, hear=False, speak=False)
+    try:
+        core.respond(question)
+    finally:
+        core.shutdown()
+    print()
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 1 if problems else 0
+
+
 def window(args):
     from app import main as open_window
 
@@ -194,6 +258,9 @@ def _parser() -> argparse.ArgumentParser:
         return sub
 
     command("window", window, "open the window")
+    sub = command("chat", chat, "type with your companion, face to face")
+    sub.add_argument("--plain", action="store_true", help="just text, without the face")
+    sub.add_argument("words", nargs="*", help="one question: prints the answer and ends")
     sub = command("settings", show_settings, "show or change settings")
     sub.add_argument("key", nargs="?", help="one setting, for example persona")
     sub.add_argument("value", nargs="*", help="its new value")
