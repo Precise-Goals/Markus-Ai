@@ -95,7 +95,10 @@ echo ===========================================================================
 echo  You can now open ANY Command Prompt, PowerShell, or Windows Terminal
 echo  from ANY folder (even already-open terminals) and run:
 echo.
-echo      markus-ai
+echo      markus-ai setup     downloads what is missing
+echo      markus-ai           opens the window
+echo      markus-ai chat      talks to you in the terminal
+echo      markus-ai --help    shows every command
 echo.
 echo ==============================================================================
 echo.
