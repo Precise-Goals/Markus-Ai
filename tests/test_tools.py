@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import settings
+from Core import llama_server
 from Core.tools import CHOICE, EXAMPLES, INSTRUCTIONS, TOOLS, Result, ToolError, read_choice, run
 from features import apps
 from sysutils.guardian import GpuMemory
@@ -110,3 +111,20 @@ class RunTest(unittest.TestCase):
             self.search("news", side_effect=urllib.error.URLError("offline"))
         with self.assertRaisesRegex(ToolError, "what to search for"):
             run("web_search", " ")
+
+    def look(self, **seen):
+        with patch("Core.tools.capture", **seen) as self.capture:
+            return run("look_at_screen", "what is this?")
+
+    def test_looks_at_the_screen(self):
+        with patch.object(llama_server, "pick", return_value="eyes"):
+            self.assertEqual(self.look(return_value=b"jpeg"), Result(picture=b"jpeg"))
+            with self.assertRaisesRegex(ToolError, "Please unlock it"):
+                self.look(side_effect=OSError("screen grab failed"))
+
+    def test_takes_no_picture_without_a_model_that_can_see(self):
+        for chosen, reason in (("", "I can't see yet. .*under Models.*setup --vision"), ("gone", "gone was moved")):
+            settings.update(vision_model=chosen)
+            with patch.object(llama_server, "find_models", return_value={}), self.assertRaisesRegex(ToolError, reason):
+                self.look()
+            self.capture.assert_not_called()

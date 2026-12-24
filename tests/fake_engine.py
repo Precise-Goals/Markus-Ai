@@ -24,7 +24,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        said = body["messages"][-1]["content"].split("\n")[0]  # without the language note
+        said = body["messages"][-1]["content"]
+        if isinstance(said, list):  # a picture and a question
+            said = said[-1]["text"]
+        said = said.split("\n")[0]  # without the language note
         if said == "die":
             os._exit(1)
         if said == "wait":

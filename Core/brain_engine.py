@@ -1,5 +1,6 @@
 """Talks to the local language model."""
 
+import base64
 import json
 import re
 from typing import Generator
@@ -19,6 +20,7 @@ SPOKEN = (
 
 
 ANSWER = 384  # tokens an answer can have
+PICTURE = 700  # tokens a picture can need
 
 
 class NoAnswer(EngineError):
@@ -48,9 +50,15 @@ class MarkusBrain:
         self.turns = []  # what was said and answered, oldest first
         self._closed = False
 
-    def answer(self, text: str, context: str = "", on_mood=lambda mood: None) -> Generator[str, None, None]:
-        """Stream the answer. `context` is background the model may use."""
-        pieces = self._stream(self._messages(text, context), grammar=SPOKEN, id_slot=0)
+    def answer(self, text: str, context: str = "", on_mood=lambda mood: None,
+               picture: bytes = b"") -> Generator[str, None, None]:
+        """Stream the answer. `context` is background the model may use, `picture` a JPEG to look at."""
+        options = {"id_slot": 0}
+        if picture:
+            options = {"model": llama_server.pick("vision")}
+            if options["model"] == llama_server.pick("chat"):
+                options["id_slot"] = 1  # the picture would push the conversation out of place 0
+        pieces = self._stream(self._messages(text, context, picture), grammar=SPOKEN, **options)
         said = []
         try:
             for piece in self._without_mood(pieces, on_mood):
@@ -68,10 +76,12 @@ class MarkusBrain:
             choice_messages(text), grammar=CHOICE, temperature=0, max_tokens=60, id_slot=1,
         )))
 
-    def _messages(self, text: str, context: str) -> list:
+    def _messages(self, text: str, context: str, picture: bytes) -> list:
         """The rules, the last turns, and the question with its background, as far as they fit."""
         s = settings.load()
         room = s["context"] - ANSWER - 100  # some for the marks between the messages
+        if picture:
+            room -= PICTURE
         while _tokens(system_prompt(s)) > room / 2 and s["facts"]:
             s["facts"] = s["facts"][1:]  # the oldest first
         rules = f"{system_prompt(s)}\n{MOOD_RULE}"
@@ -82,8 +92,11 @@ class MarkusBrain:
         question = f"{text}\n{language_note(text)}"
         context = _cut(context, room - _tokens(question))
         question = f"{context}\n{question}".strip()
-        return [{"role": "system", "content": rules}, *self._recent(room - _tokens(question)),
-                {"role": "user", "content": question}]
+        turns = self._recent(room - _tokens(question))
+        if picture:
+            address = "data:image/jpeg;base64," + base64.b64encode(picture).decode()
+            question = [{"type": "image_url", "image_url": {"url": address}}, {"type": "text", "text": question}]
+        return [{"role": "system", "content": rules}, *turns, {"role": "user", "content": question}]
 
     def _recent(self, room: float) -> list:
         """The newest turns that fit."""
@@ -141,7 +154,8 @@ class MarkusBrain:
             raise EngineError("The assistant is closing.")
         body = {"model": llama_server.pick("chat"), "messages": messages, "stream": True,
                 "temperature": 0.7, "max_tokens": ANSWER,
-                "chat_template_kwargs": {"enable_thinking": False}, **options}
+                "chat_template_kwargs": {"enable_thinking": False},  # else some models think in silence first
+                **options}
         with self._client.stream("POST", f"{engine.url}/v1/chat/completions",
                                  headers=engine.headers(), json=body) as reply:
             if reply.status_code != 200:

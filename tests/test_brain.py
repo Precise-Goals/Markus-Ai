@@ -163,3 +163,36 @@ class BrainTest(unittest.TestCase):
         rules, question = self.sent("who is Bruno?", "[Personal Memory]: Bruno is a cat")
         self.assertNotIn("Bruno", rules["content"])
         self.assertIn("Bruno is a cat\nwho is Bruno?", question["content"])
+
+    def bodies(self, ask, **models):
+        """What really goes to the engine."""
+        with patch.object(llama_server, "pick", side_effect=lambda purpose: models.get(purpose, "tiny")), \
+                patch.object(self.brain._client, "stream", wraps=self.brain._client.stream) as post:
+            ask()
+        return [call.kwargs["json"] for call in post.call_args_list]
+
+    def test_a_picture_goes_to_the_model_that_can_see(self):
+        def ask():
+            self.assertEqual("".join(self.brain.answer("what is this?", picture=b"jpeg")), "Hi there.")
+
+        body, = self.bodies(ask, vision="eyes")
+        self.assertEqual(body["model"], "eyes")
+        self.assertNotIn("id_slot", body)  # another model has its own places
+        self.assertEqual(body["messages"][-1]["content"], [
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,anBlZw=="}},
+            {"type": "text", "text": "what is this?\n(Answer in English.)"},
+        ])
+        self.assertEqual(self.brain.turns[-1][0]["content"], "what is this?")
+
+    def test_one_model_for_both_keeps_the_conversation(self):
+        talk, look, choose = self.bodies(lambda: (
+            list(self.brain.answer("hello")),
+            list(self.brain.answer("what is this?", picture=b"jpeg")),
+            self.brain.choose_tool("open notepad"),
+        ))
+        self.assertEqual([body["model"] for body in (talk, look, choose)], ["tiny"] * 3)
+        self.assertEqual([body["id_slot"] for body in (talk, look, choose)], [0, 1, 1])
+
+    def test_the_model_never_thinks_in_silence(self):
+        for body in self.bodies(lambda: (list(self.brain.answer("hello")), self.brain.choose_tool("hello"))):
+            self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
