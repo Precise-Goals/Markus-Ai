@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import unicodedata
 from typing import NamedTuple
 
 # With the full path, so a file of the same name in the current folder is never used.
@@ -12,6 +13,25 @@ POWERSHELL = WINDOWS + r"\System32\WindowsPowerShell\v1.0\powershell.exe"
 LIST_COMMAND = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; ConvertTo-Json @(Get-StartApps)"
 
 PROGRAMS = (".exe", ".msc", ".bat", ".cmd", ".lnk")
+
+
+def _words(text: str) -> list:
+    """The words of a name, without capitals, accents and signs: Notepad++ is notepad plus plus."""
+    text = unicodedata.normalize("NFKD", re.sub("[™®©]", " ", text)).casefold()
+    text = re.sub("[\u0300-\u036f'’\u200b-\u200d]", "", text).replace("+", " plus ").replace("&", " and ")
+    return "".join(c if c.isalnum() or unicodedata.category(c)[0] == "M" else " " for c in text).split()
+
+
+# Words people say around a name. The second group is only left out when the first was not enough.
+AROUND = set(_words(
+    "the a an my me it this that please open launch start run up for "
+    "kholo khol kholna kholiye chalao chala chalana chalu shuru karo kar karna kardo do de dena zara ko mujhe mera meri "
+    "खोलो खोल खोलना खोलिए चलाओ चला चलाना चालू शुरू करो कर करना दो दे ज़रा को मुझे मेरा मेरी"
+))
+KINDS = set(_words("app application program software browser microsoft ms window windows ऐप एप माइक्रोसॉफ्ट ब्राउज़र"))
+MAKERS = {"microsoft", "windows", "google", "adobe"}  # often left out: "chrome", "photoshop"
+HELPERS = {"help", "manual", "manuals", "documentation", "website", "support", "readme", "preferences", "reset",
+           "installer", "uninstaller", "updater", "troubleshooter"}
 
 
 class AppError(ValueError):
@@ -61,3 +81,86 @@ def _can_be_opened(app: App) -> bool:
         return False
     is_file = re.match(r"([a-z]:|\{[0-9a-f-]+\}|\\)\\", target)
     return not is_file or target.endswith(PROGRAMS) and not re.search(r"\\unins[^\\]*$", target)
+
+
+def find(name: str) -> list:
+    """The apps someone may mean by this name: one, several, or none when nothing is close enough."""
+    known = list_apps()
+    exact = [app for app in known if app.name.casefold() == name.strip().casefold()]
+    whole = _words(name)
+    short = [word for word in whole if word not in AROUND]
+    bare = [word for word in short if word not in KINDS]
+    if exact or not bare or re.search(r"[\\/]|^\s*\w:", name):  # nothing but filler, or a path, is no name
+        return exact
+    if bare in (["computer"], ["pc"]):  # "my computer" and "this pc" are places that File Explorer shows
+        return [app for app in known if app.target == "Microsoft.Windows.Explorer"]
+    known = [app for app in known if _words(app.name)]  # a name made of signs cannot be spoken
+    said = [whole, short, bare]
+    for levels in ((_is_name, _is_program, _has_words), (_is_short_form, _is_misheard, _start_is_misheard)):
+        for spoken in said:
+            for matches in levels:
+                found = [app for app in known if matches(spoken, app)
+                         and not HELPERS.intersection(_words(app.name)).difference(spoken)]
+                if found:
+                    return found
+    return []
+
+
+def _is_name(spoken: list, app: App) -> bool:
+    return "".join(spoken) in {"".join(words) for words in _with_and_without_maker(_words(app.name))}
+
+
+def _is_program(spoken: list, app: App) -> bool:
+    """The file name of the program: cmd is Command Prompt."""
+    file = re.search(r"([^\\.]+)\.exe(\.\d+)?$", app.target, re.I)
+    return bool(file) and "".join(spoken) == "".join(_words(file[1]))
+
+
+def _has_words(spoken: list, app: App) -> bool:
+    words = _words(app.name)
+    neighbours = {"".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, len(words) + 1)}
+    return set(spoken) <= set(words) or "".join(spoken) in neighbours  # "power shell", "note pad"
+
+
+def _is_short_form(spoken: list, app: App) -> bool:
+    """vs code, vscode and vsc for Visual Studio Code, ppt for PowerPoint, calc for Calculator."""
+    said = "".join(spoken)
+    names = _with_and_without_maker(_words(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", app.name)))
+    for first, *others in names:
+        pattern = ""
+        for word in reversed(others):
+            pattern = f"(?:(?:{word}|{word[0]}){pattern}|{word[0]}{word[-1]})?"
+        if len(said) >= 3 and said != first and re.fullmatch(f"(?:{first}|{first[0]}){pattern}", said):
+            return True
+    first = names[-1][0]
+    return len(said) >= 4 and first != said and first.startswith(said)
+
+
+def _is_misheard(spoken: list, app: App) -> bool:
+    return any(_alike("".join(spoken), "".join(words), 3) for words in _with_and_without_maker(_words(app.name)))
+
+
+def _start_is_misheard(spoken: list, app: App) -> bool:
+    """The rest of the name was left out: "what's up" for WhatsApp Web."""
+    words = _words(app.name)
+    return any(_alike("".join(spoken), "".join(words[:n]), 4) for n in range(1, len(words)))
+
+
+def _alike(said: str, name: str, consonants: int) -> bool:
+    """The same consonants, in either script: "krom" and क्रोम for Chrome."""
+    sound = _sound(said)
+    return len(sound) >= consonants and sound == _sound(name)
+
+
+def _with_and_without_maker(words: list) -> list:
+    return [words, words[1:]] if len(words) > 1 and words[0] in MAKERS else [words]
+
+
+HINDI = str.maketrans("कखगघचछजझटठडढणतथदधनंँपफबभमरलळवशषसह", "kkggkkjjttddnttddnnnpfbbmrllvsssh")
+
+
+def _sound(text: str) -> str:
+    for spelling, sound in (("ph", "f"), ("ch|ck|q", "k"), ("c(?=[eiy])", "s"), ("c", "k"), ("x", "ks"),
+                            ("g(?=[eiy])|z", "j"), ("w", "v"), (r"([a-z])\1+", r"\1")):
+        text = re.sub(spelling, sound, text)
+    return re.sub("[^bdfgjklmnprstv0-9]", "", text.translate(HINDI))
