@@ -57,6 +57,11 @@ class AsciiTest(unittest.TestCase):
             self.assertTrue((part(codes, HAIR) != 32).all())
             self.assertTrue((part(codes, (0, 0, 60, 512)) == 32).all())
 
+    def test_strands_show_inside_the_hair(self):
+        for rows in ROWS:
+            codes = self.codes(rows=rows)
+            self.assertFalse(set(part(codes, STRAND).ravel()) <= set(part(codes, HAIR).ravel()))
+
     def test_an_empty_picture(self):
         self.assertTrue((to_ascii(np.zeros((64, 64, 4), np.uint8), 20) == 32).all())
 
@@ -73,3 +78,18 @@ class AsciiTest(unittest.TestCase):
         self.assertGreater(ink(part(self.codes(50, previous=shut), MOUTH)), ink(part(shut, MOUTH)))
         self.assertEqual(ink(part(self.codes(previous=wide), MOUTH)), ink(part(shut, MOUTH)))
         self.assertTrue((self.codes(rows=20, previous=shut) == self.codes(rows=20)).all())
+
+    def test_open_and_closed_can_be_told_apart(self):
+        for rows in ROWS:
+            with self.subTest(rows=rows):
+                shut, wide = part(self.codes(rows=rows), MOUTH), part(self.codes(50, rows=rows), MOUTH)
+                self.assertTrue((shut != 32).any())
+                self.assertGreaterEqual(ink(wide), ink(shut) + 5)
+                asleep, awake = part(self.codes(0, False, rows=rows), EYE), part(self.codes(rows=rows), EYE)
+                self.assertTrue((asleep != 32).any())
+                self.assertGreaterEqual(ink(awake), ink(asleep) + 3)
+
+    def test_a_mouth_as_bright_as_the_skin(self):
+        picture = np.full((512, 512, 4), (200, 180, 170, 255), np.uint8)
+        picture[230:280, 210:300, :3] = 255, 160, 119  # the same brightness, by the usual formula
+        self.assertGreater(ink(to_ascii(picture, 24)[11:13, 20:28]), 10)

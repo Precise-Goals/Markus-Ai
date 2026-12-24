@@ -53,15 +53,20 @@ def to_ascii(rgba: np.ndarray, rows: int, previous: np.ndarray | None = None) ->
     columns = 2 * rows
     smooth = Image.Resampling.BOX if len(rgba) > rows * HIGH else Image.Resampling.BILINEAR
     picture = Image.fromarray(rgba).resize((columns * WIDE, rows * HIGH), smooth)
-    light, seen = picture.convert("L"), picture.getchannel("A")
+    red, green, blue, seen = picture.split()
+    # The weakest channel tells a red mouth or a blue eye from skin that is equally bright.
+    light = Image.blend(picture.convert("L"), ImageChops.darker(red, ImageChops.darker(green, blue)), 0.5)
     # Use the full range of ink between the darkest and the lightest 3 percent of what is visible.
     share = np.cumsum(light.histogram(seen.point([0] * 128 + [255] * 128)))
     low, top = np.searchsorted(share, share[-1] * np.array([0.03, 0.97]))
     dark = light.point([round(255 * min(max((top - v) / max(top - low, 25), 0), 1)) for v in range(256)])
     tone, opacity = np.asarray(dark, np.float32) / 255, np.asarray(seen, np.float32) / 255
     # Large dark areas get about half the ink, which leaves room for the lines inside them, such as hair.
-    line = 2 * (tone - _nearby(dark, seen, 4.4))
-    ink = np.clip(0.47 * tone + line, 0, 1) * opacity
+    close = _nearby(dark, seen, 4.4)
+    line = 2 * (tone - close)
+    # Thin lines on a light face, then small dark things such as eyes and an open mouth, get extra ink.
+    strong = np.maximum(line, 0) * (3 - 2 * close) + 0.9 * np.maximum(tone - _nearby(dark, seen, 12.8), 0)
+    ink = np.clip(0.47 * tone + np.minimum(line, 0) + strong, 0, 1) * opacity
 
     # Choose the character with the right amount of ink first of all, then with the most similar shape.
     cells = ink.reshape(rows, HIGH, columns, WIDE).transpose(0, 2, 1, 3).reshape(rows * columns, -1)
