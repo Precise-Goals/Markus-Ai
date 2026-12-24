@@ -37,6 +37,11 @@ def console_font() -> QFont:
     return chosen
 
 
+def breakable(path) -> str:
+    """A path that can be shown on several lines. Without this, a long one makes the whole page wider."""
+    return str(path).replace("\\", "\\\u200b")
+
+
 def button(text: str, on_click, kind: str = "") -> QPushButton:
     """kind is "main" for the one action a view is about, "danger", or "" for all others."""
     made = QPushButton(text)
@@ -70,6 +75,7 @@ def style_sheet(c: dict) -> str:
     QPushButton:checked:focus {{ border-color: {c['text']}; }}
 
     QLineEdit, QPlainTextEdit, QComboBox {{ background: {c['panel']}; border: 1px solid {c['edge']}; border-radius: 10px; padding: 9px 13px;
+                 placeholder-text-color: {c['muted']};
                  selection-background-color: {c['accent']}; selection-color: {c['back']}; }}
     QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{ border: 2px solid {c['accent']}; padding: 8px 12px; }}
     QComboBox::drop-down {{ border: none; width: 32px; }}

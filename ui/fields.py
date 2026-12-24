@@ -8,6 +8,20 @@ from PyQt6.QtWidgets import (QButtonGroup, QComboBox, QHBoxLayout, QLabel, QLine
 import settings
 
 
+class Note(QLabel):
+    """A line of help, or what went wrong. It takes no room while it is empty."""
+
+    def __init__(self):
+        super().__init__(wordWrap=True)
+        self.say("")
+
+    def say(self, text: str, problem: bool = False):
+        self.setText(text)
+        self.setVisible(bool(text))
+        self.setObjectName("problem" if problem else "muted")
+        self.style().polish(self)
+
+
 def spoken(choice) -> str:
     """How a choice is shown: "neerja-female-indian" is Neerja, female, Indian."""
     if isinstance(choice, bool):
@@ -146,7 +160,7 @@ class Field(QWidget):
         name = QLabel(title)
         name.setObjectName("field")
         name.setBuddy(self.control)
-        self.note = QLabel(wordWrap=True)
+        self.note = Note()
         lines = QVBoxLayout(self)
         lines.setContentsMargins(0, 0, 0, 0)
         lines.setSpacing(8)
@@ -185,8 +199,5 @@ class Field(QWidget):
 
     def _say(self, problem: str = ""):
         self._wrong = bool(problem)
-        text = problem or (self._help.get(self._value, "") if isinstance(self._help, dict) else self._help)
-        self.note.setText(text)
-        self.note.setVisible(bool(text))
-        self.note.setObjectName("problem" if problem else "muted")
-        self.note.style().polish(self.note)
+        help = self._help.get(self._value, "") if isinstance(self._help, dict) else self._help
+        self.note.say(problem or help, problem=self._wrong)

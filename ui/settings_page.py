@@ -3,9 +3,13 @@
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QStackedWidget, QVBoxLayout, QWidget
 
+import settings
 from features.avatar import AVATARS, installed, pick
 from ui import theme
 from ui.face import Face
+from ui.fields import Note
+from ui.job import Job
+from ui.memory_section import Memory
 from ui.section import Section
 
 
@@ -49,6 +53,35 @@ class Persona(Section):
         self.avatar_note.setHidden(installed(avatar))
 
 
+class Voice(Section):
+    name = "Voice"
+
+    def build(self):
+        self.add_field("voice", "Voice", "Auto follows the gender")
+        self.add_field("voice_engine", "Where the voice is made", {
+            "online": "Online sounds natural, but every spoken sentence is sent to Microsoft",
+            "offline": "Offline uses a voice of Windows. It sounds simpler, and nothing leaves this computer",
+        })
+        self.sample = theme.button("Play a sample", self._play)
+        self.note = Note()
+        self.add_group("Sample", self.sample, self.note)
+        self._playing = False
+
+    def _play(self):
+        if self._playing:
+            return self.core.hush()
+        self._ended("")
+        self._playing = True
+        self.sample.setText("Stop the sample")
+        Job(self, lambda: self.core.say(f"Hi, I'm {settings.load()['ai_name']}. This is how I sound."),
+            lambda _: self._ended(""), self._ended)
+
+    def _ended(self, problem: str):
+        self._playing = False
+        self.sample.setText("Play a sample")
+        self.note.say(problem, problem=True)
+
+
 class SettingsPage(QWidget):
     saved = pyqtSignal(dict)
     closed = pyqtSignal()
@@ -61,13 +94,13 @@ class SettingsPage(QWidget):
         self.preview = Face()
         self.preview.setFixedSize(168, 144)  # so that the smallest window shows all sections
         self.preview.setAccessibleName("Preview of the face")
-        self.sections = [Look(core), Persona(core)]
+        self.sections = [Look(core), Persona(core), Voice(core), Memory(core)]
         for section in self.sections:
             section.saved.connect(self.saved)
             self.names.addItem(section.name)
             self.pages.addWidget(section)
-        self.names.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.names.setCurrentRow(0)
+        self.names.currentRowChanged.connect(self._open)
         side = QVBoxLayout()
         side.setSpacing(16)
         side.addWidget(theme.button("Go back", self.closed.emit), alignment=Qt.AlignmentFlag.AlignLeft)
@@ -85,8 +118,13 @@ class SettingsPage(QWidget):
             section.apply(s)
         self.preview.apply(s)
 
+    def _open(self, row: int):
+        self.pages.setCurrentIndex(row)
+        self.sections[row].opened()
+
     def showEvent(self, event):
         super().showEvent(event)
+        self.sections[self.names.currentRow()].opened()
         self.preview.on_event("mood", "happy")
 
     def hideEvent(self, event):

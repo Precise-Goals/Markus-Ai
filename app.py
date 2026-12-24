@@ -286,6 +286,41 @@ class CoreThread(QThread):
                 if process.name() == "llama-server.exe":  # one that was just starting
                     process.kill()
 
+    def say(self, text: str):
+        """Speak something that is not an answer. Returns when it was heard."""
+        if not (self.core and self.core.voice):
+            raise RuntimeError("The voice is still being prepared. Try again in a moment.")
+        with self.core._turn:  # an answer ends first, because it switches the microphone on again
+            ear = self.core.ear
+            if ear:
+                ear.pause()  # or the assistant would answer its own words
+            try:
+                self.core.voice.speak(text)
+            finally:
+                if ear:
+                    ear.resume()
+                else:
+                    self.event.emit("state", "STANDBY")
+
+    def hush(self):
+        self.core.voice.stop()
+
+    def vault(self):
+        """The past conversations. The running conversation has them open, so this waits for it."""
+        patience = time.monotonic() + 30
+        while self.isRunning() and not (self.core and self.core.memory) and time.monotonic() < patience:
+            time.sleep(0.1)
+        if self.core and self.core.memory:
+            return self.core.memory
+        from Core.memory_vault import MarkusMemory
+
+        return MarkusMemory()
+
+    def erase(self):
+        self.vault().erase()
+        if self.core:
+            self.core.brain.turns.clear()
+
     def wake(self):
         """Listen again after a long silence."""
         if self.core and self.core.ear:

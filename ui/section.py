@@ -1,7 +1,7 @@
 """One part of the settings page."""
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 import settings
 from ui.fields import Field
@@ -46,6 +46,20 @@ class Section(QScrollArea):
         self.fields.append(field)
         self.lines.addWidget(field)
         return field
+
+    def add_group(self, title: str, *parts):
+        """Several widgets that belong together, below their name."""
+        name = QLabel(title)
+        name.setObjectName("field")
+        group = QVBoxLayout()
+        group.setSpacing(8)
+        for part in (name, *parts):
+            group.addWidget(part, alignment=Qt.AlignmentFlag.AlignLeft if isinstance(part, QPushButton)
+                            else Qt.AlignmentFlag(0))
+        self.lines.addLayout(group)
+
+    def opened(self):
+        """The user came to this section. Load here what takes time."""
 
     def apply(self, s: dict):
         for field in self.fields:

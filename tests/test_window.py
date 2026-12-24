@@ -2,6 +2,7 @@ import os
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -10,13 +11,13 @@ import numpy as np
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QAbstractButton, QApplication, QLineEdit, QListWidget
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QLineEdit, QListWidget, QPushButton
 
 import app
 import markus_core
 import settings
 from features.avatar import AvatarError
-from ui import face, theme
+from ui import face, memory_section, theme
 from ui.face import Face
 from ui.fields import Choice, Field, Line, Notes, Segments
 from ui.ring import REST, RadialSpectrumWidget
@@ -102,12 +103,20 @@ class FakeAvatar:
         self.closed = True
 
 
+def wait(test, until):
+    for _ in range(100):
+        if until():
+            return
+        QTest.qWait(20)
+    test.fail("this did not happen within two seconds")
+
+
 class WindowTest(unittest.TestCase):
     """Starts with clean settings, a fake avatar and full motion."""
 
     def setUp(self):
         for path in settings.DATA_ROOT.glob("settings.json*"):
-            path.unlink()
+            settings._patiently(path.unlink)  # the window of the last test may be reading it
         FakeAvatar.opened.clear()
         for name, value in (("AvatarRenderer", FakeAvatar), ("StillAvatar", FakeAvatar), ("animated", lambda: True)):
             patcher = patch.object(face, name, value)
@@ -312,7 +321,10 @@ class FieldTest(WindowTest):
 class SettingsTest(WindowTest):
     def setUp(self):
         super().setUp()
-        self.page = SettingsPage(MagicMock())
+        self.core = MagicMock()
+        self.core.vault.return_value = SimpleNamespace(problem="", count=lambda: 12, recent=lambda most: [
+            "2026-12-24 09:15:00  User inquired: 'What's up?'. Markus answered: 'All good.'"])
+        self.page = SettingsPage(self.core)
         self.page.saved.connect(self.page.apply)
         self.page.apply(settings.load())
         self.page.resize(820, 520)
@@ -344,6 +356,77 @@ class SettingsTest(WindowTest):
         self.assertIn("Haru is not on this computer yet", note.text())
         self.assertTrue(note.isVisible())
 
+    def test_a_sample_plays_and_can_be_stopped(self):
+        voice, playing = self.section("Voice"), threading.Event()
+        self.core.say.side_effect = lambda text: playing.wait(5)
+        voice.sample.click()
+        self.assertEqual(voice.sample.text(), "Stop the sample")
+        voice.sample.click()
+        self.core.hush.assert_called_once_with()
+        playing.set()
+        wait(self, lambda: voice.sample.text() == "Play a sample")
+        self.core.say.assert_called_once_with("Hi, I'm Markus. This is how I sound.")
+
+    def test_a_sample_that_fails_says_why(self):
+        voice = self.section("Voice")
+        self.core.say.side_effect = RuntimeError("No sound could be played.")
+        voice.sample.click()
+        wait(self, lambda: voice.note.text() == "No sound could be played.")
+        self.assertEqual(voice.sample.text(), "Play a sample")
+
+    def test_facts_can_be_added_changed_and_removed(self):
+        facts = self.section("Memory").facts
+        for text in ("I like tea", "  I live   in Pune "):
+            facts.new.setText(text)
+            QTest.keyClick(facts.new, Qt.Key.Key_Return)
+        self.assertEqual(settings.load()["facts"], ["I like tea", "I live in Pune"])
+        first = facts.edits()[0]
+        first.setFocus()
+        first.selectAll()
+        QTest.keyClicks(first, "I like coffee")
+        QTest.keyClick(first, Qt.Key.Key_Return)
+        self.assertEqual(settings.load()["facts"], ["I like coffee", "I live in Pune"])
+        facts.rows.itemAt(1).widget().findChild(QPushButton).click()
+        self.assertEqual((settings.load()["facts"], len(facts.edits())), (["I like coffee"], 1))
+
+    def test_a_changed_fact_keeps_what_the_terminal_added(self):
+        settings.update(facts=["One"])
+        self.page.apply(settings.load())
+        facts = self.section("Memory").facts
+        settings.update(facts=["One", "Two from the terminal"])
+        facts._change("One", "Uno")
+        self.assertEqual(settings.load()["facts"], ["Uno", "Two from the terminal"])
+
+    def test_a_full_list_is_explained(self):
+        settings.update(facts=[str(n) for n in range(20)])
+        facts = self.section("Memory").facts
+        facts.new.setText("one more")
+        facts._add()
+        self.assertEqual((facts.note.text(), facts.new.text()), ("This list can hold at most 20 entries.", "one more"))
+
+    def test_past_conversations_are_shown_and_erased_only_after_a_question(self):
+        memory = self.section("Memory")
+        wait(self, lambda: "All good." in memory.recent.text())
+        self.assertEqual(memory.recent.text(), "2026-12-24 09:15\nWhat's up?\nAll good.")
+        with patch.object(memory_section, "older_copies", return_value=["C:/old/data/chroma_db"]):
+            memory.erase.click()
+            self.assertIn("Erase all 12 past conversations?", memory.what.text())
+            self.assertIn("C:/old/data/chroma_db", memory.what.text())
+            QTest.keyClick(memory, Qt.Key.Key_Escape)
+            self.assertFalse(memory.question.isVisible())
+            self.core.erase.assert_not_called()
+            memory.erase.click()
+            memory.really.click()
+            wait(self, lambda: "are erased" in memory.recent.text())
+        self.core.erase.assert_called_once_with()
+        self.assertIn("C:/old/data/chroma_db", memory.recent.text())
+        self.assertFalse(memory.erase.isVisible())
+
+    def test_a_memory_that_cannot_be_used_says_so(self):
+        self.core.vault.side_effect = OSError("locked")
+        memory = self.section("Memory")
+        wait(self, lambda: "cannot be read now (locked)" in memory.recent.text())
+
 
 class FakeCore:
     """Stands in for markus_core.MarkusCore, which needs models and a microphone."""
@@ -353,7 +436,8 @@ class FakeCore:
     def __init__(self, on_event):
         FakeCore.made = self
         self.on_event, self.asked, self.over = on_event, [], threading.Event()
-        self.memory, self.voice, self.ear = MagicMock(), MagicMock(), MagicMock()
+        self._turn = threading.Lock()
+        self.memory, self.voice, self.ear, self.brain = MagicMock(), MagicMock(), MagicMock(), MagicMock()
 
     def start(self):
         self.on_event("state", "STANDBY")
@@ -380,20 +464,13 @@ class FrameTest(WindowTest):
         window = app.MarkusWindow()
         window.show()
         self.addCleanup(window.close)
-        self.wait(lambda: window.talk.status.text() == "Luna is listening")
+        wait(self, lambda: window.talk.status.text() == "Luna is listening")
         return window
-
-    def wait(self, until):
-        for _ in range(100):
-            if until():
-                return
-            QTest.qWait(20)
-        self.fail("this did not happen within two seconds")
 
     def test_the_conversation_starts_and_closing_ends_it(self):
         window = self.open()
         self.assertEqual(window.talk.words.toPlainText(), "Hello.")
-        self.wait(lambda: FakeAvatar.opened)
+        wait(self, lambda: FakeAvatar.opened)
         avatar = FakeAvatar.opened[-1]
         started = time.monotonic()
         window.close()
@@ -434,6 +511,21 @@ class FrameTest(WindowTest):
         window.talk.on_event("state", "STANDBY")
         QTest.keyClick(window, Qt.Key.Key_Space)
         FakeCore.made.ear.resume.assert_called_once_with()
+
+    def test_a_sample_does_not_reach_the_microphone(self):
+        window = self.open()
+        window.core.say("Hi")
+        made = FakeCore.made
+        self.assertEqual([call[0] for call in made.ear.method_calls], ["pause", "resume"])
+        made.voice.speak.assert_called_once_with("Hi")
+        with self.assertRaisesRegex(RuntimeError, "still being prepared"):
+            app.CoreThread().say("Hi")
+
+    def test_erasing_also_forgets_the_running_conversation(self):
+        window = self.open()
+        window.core.erase()
+        FakeCore.made.memory.erase.assert_called_once_with()
+        FakeCore.made.brain.turns.clear.assert_called_once_with()
 
     def test_every_border_resizes(self):
         window = self.open()
