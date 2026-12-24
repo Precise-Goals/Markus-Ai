@@ -44,7 +44,7 @@ SETTINGS = {
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),
     "mode": Setting("avatar", "What the window shows: the talking avatar, the avatar drawn with characters, or a ring "
                               "that moves with the sound", choices=("avatar", "ascii", "ring")),
-    "motion": Setting("full", "How much moves. reduced keeps the avatar still, except for her mouth and expression",
+    "motion": Setting("full", "How much moves. reduced keeps the avatar still, except for the mouth and the expression",
                       choices=("full", "reduced")),
     "chat_model": Setting("", "Model for talking. Empty picks the standard one", longest=200),
     "vision_model": Setting("", "Model for looking at the screen. Empty picks one that can see", longest=200),

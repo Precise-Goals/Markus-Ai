@@ -10,7 +10,7 @@ import numpy as np
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QAbstractButton, QAbstractItemView, QApplication, QLineEdit
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QLineEdit, QListWidget
 
 import app
 import markus_core
@@ -20,6 +20,7 @@ from ui import face, theme
 from ui.face import Face
 from ui.fields import Choice, Field, Line, Notes, Segments
 from ui.ring import REST, RadialSpectrumWidget
+from ui.settings_page import PERSONAS, SettingsPage
 from ui.talk import TalkPage
 
 qt = QApplication.instance() or QApplication([])
@@ -308,6 +309,42 @@ class FieldTest(WindowTest):
         self.assertEqual(choice.currentData(), "partner")
 
 
+class SettingsTest(WindowTest):
+    def setUp(self):
+        super().setUp()
+        self.page = SettingsPage(MagicMock())
+        self.page.saved.connect(self.page.apply)
+        self.page.apply(settings.load())
+        self.page.resize(820, 520)
+        self.page.show()
+        self.addCleanup(self.page.close)
+
+    def section(self, name):
+        section = next(section for section in self.page.sections if section.name == name)
+        self.page.names.setCurrentRow(self.page.sections.index(section))
+        return section
+
+    def control(self, key):
+        return next(field.control for section in self.page.sections for field in section.fields if field.key == key)
+
+    def test_the_preview_follows_the_persona(self):
+        QTest.qWait(80)
+        self.assertEqual((FakeAvatar.opened[-1].name, FakeAvatar.opened[-1].moods[-1]), ("haru", "happy"))
+        self.control("gender")._buttons["male"].click()
+        QTest.qWait(80)
+        self.assertEqual(FakeAvatar.opened[-1].name, "ren")
+        self.page.hide()
+        self.assertTrue(FakeAvatar.opened[-1].closed)
+
+    def test_every_persona_is_described(self):
+        self.assertEqual(tuple(PERSONAS), settings.SETTINGS["persona"].choices)
+
+    def test_an_avatar_that_is_missing_is_named(self):
+        note = self.section("Persona").avatar_note
+        self.assertIn("Haru is not on this computer yet", note.text())
+        self.assertTrue(note.isVisible())
+
+
 class FakeCore:
     """Stands in for markus_core.MarkusCore, which needs models and a microphone."""
 
@@ -387,7 +424,8 @@ class FrameTest(WindowTest):
         window.title_bar.buttons[1].click()
         self.assertEqual(settings.load()["theme"], "light")
         self.assertIn(theme.LIGHT["back"], window.styleSheet())
-        self.assertTrue(window.settings_page.sections[0].fields[0].control._buttons["light"].isChecked())
+        self.assertTrue(next(field for field in window.settings_page.sections[0].fields
+                             if field.key == "theme").control._buttons["light"].isChecked())
 
     def test_space_wakes_her_only_when_she_rests(self):
         window = self.open()
@@ -407,7 +445,7 @@ class FrameTest(WindowTest):
     def test_everything_can_be_named_by_a_screen_reader(self):
         window = self.open()
         for control in window.findChildren(QAbstractButton) + window.findChildren(QLineEdit) + \
-                window.findChildren(QAbstractItemView):
+                window.findChildren(QListWidget):
             if control.focusPolicy() != Qt.FocusPolicy.NoFocus:
                 self.assertTrue(control.accessibleName() or getattr(control, "text", str)(), control)
 

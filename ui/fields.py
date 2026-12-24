@@ -1,6 +1,7 @@
 """Controls for the settings. Each one saves at once and says next to itself when a value is not possible."""
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, Qt, pyqtSignal
+from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import (QButtonGroup, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                              QVBoxLayout, QWidget)
 
@@ -11,6 +12,8 @@ def spoken(choice) -> str:
     """How a choice is shown: "neerja-female-indian" is Neerja, female, Indian."""
     if isinstance(choice, bool):
         return "On" if choice else "Off"
+    if choice == "ascii":
+        return "ASCII"
     first, *others = str(choice).split("-")
     others = [word.title() if word in ("indian", "hindi") else word for word in others]
     return ", ".join([first[:1].upper() + first[1:], *others])
@@ -36,6 +39,14 @@ class Choice(QComboBox):
 
     def wheelEvent(self, event):
         event.ignore()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(self.palette().text().color(), 1.5, cap=Qt.PenCapStyle.RoundCap))
+        painter.translate(self.width() - 20, self.height() / 2)
+        painter.drawPolyline([QPointF(-4, -2), QPointF(0, 2), QPointF(4, -2)])
 
 
 class Segments(QWidget):

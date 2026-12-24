@@ -621,6 +621,7 @@ class MarkusWindow(QWidget):
         self.settings_page.closed.connect(self.toggle_settings)
         self.settings_page.saved.connect(self.apply)
         self.core.event.connect(self.talk.on_event)
+        self.core.event.connect(self.settings_page.preview.on_event)
         for page in (self.talk, self.settings_page):
             self.pages.addWidget(page)
         QShortcut(QKeySequence("Ctrl+,"), self, self.toggle_settings)
