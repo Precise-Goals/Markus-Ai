@@ -8,6 +8,8 @@ import subprocess
 import unicodedata
 from typing import NamedTuple
 
+import settings
+
 # With the full path, so a file of the same name in the current folder is never used.
 WINDOWS = os.environ.get("SystemRoot", r"C:\Windows")
 EXPLORER = WINDOWS + r"\explorer.exe"
@@ -46,15 +48,23 @@ class App(NamedTuple):
     custom: bool = False
 
 
-_start_apps = []  # reading the Start menu takes about 1.5 seconds
+_start_apps = None  # reading the Start menu takes about 1.5 seconds
 
 
 def list_apps(refresh: bool = False) -> list:
     """Every app that can be opened, by name."""
     global _start_apps
-    if refresh or not _start_apps:
-        _start_apps = _read_start_menu()
-    return sorted(_start_apps, key=lambda app: app.name.casefold())
+    added = {"".join(_words(name)): App(name, path, custom=True)
+             for name, path in settings.load()["custom_apps"].items()}
+    if refresh or _start_apps is None or not (_start_apps or added):
+        try:
+            _start_apps = _read_start_menu()
+        except AppError:
+            _start_apps = _start_apps or []
+            if not (_start_apps or added):
+                raise
+    others = [app for app in _start_apps if "".join(_words(app.name)) not in added]
+    return sorted([*added.values(), *others], key=lambda app: app.name.casefold())
 
 
 def _read_start_menu() -> list:
@@ -179,6 +189,8 @@ def open_app(name: str) -> str:
         _offered = matches
         return _question(matches)
     app = matches[0]
+    if is_blocked(app.name):
+        raise AppError(f"{app.name} is blocked. You can allow it in Settings, under Apps.")
     if _is_gone(app):
         fresh = [new for new in list_apps(refresh=True) if new.name == app.name and not _is_gone(new)]
         if not fresh:
@@ -252,6 +264,8 @@ def _is_gone(app: App) -> bool:
 
 def _start(app: App):
     """Start this app with nothing added to it, and do not wait for it."""
+    if app.custom and not os.path.isfile(app.target):
+        raise AppError(f"The file for {app.name} is gone: {app.target}. Please add it again in Settings, under Apps.")
     try:
         if app.custom:
             os.startfile(app.target, cwd=os.path.dirname(app.target))
@@ -259,3 +273,66 @@ def _start(app: App):
             subprocess.Popen([EXPLORER, rf"shell:AppsFolder\{app.target}"])
     except OSError as problem:
         raise AppError(f"Windows could not open {app.name}. {problem.strerror or ''}".strip()) from None
+
+
+def add_app(name: str, path: str) -> None:
+    """Let the assistant open a file the user chose."""
+    name = " ".join(name.split())
+    path = os.path.abspath(path.strip().strip('"'))  # Windows copies a path with quotes
+    longest = settings.SETTINGS["custom_apps"].longest
+    if not _words(name) or len(name) > longest:
+        raise AppError(f"Please give the app a name of up to {longest} letters and numbers.")
+    if not settings.is_app_file(path):
+        raise AppError("Only .exe and .lnk files can be added.")
+    if not os.path.isfile(path):
+        raise AppError(f"There is no file at {path}.")
+    others = {known: file for known, file in settings.load()["custom_apps"].items() if _words(known) != _words(name)}
+    settings.update(custom_apps={**others, name: path})
+
+
+def remove_app(name: str) -> None:
+    """Forget an app the user added. Its file stays."""
+    added = settings.load()["custom_apps"]
+    left = {known: file for known, file in added.items() if _words(known) != _words(name)}
+    if len(left) == len(added):
+        raise AppError(f"You have not added an app called {name}.")
+    settings.update(custom_apps=left)
+
+
+def block(name: str) -> str:
+    """Never open this app. Returns its full name."""
+    app = _only(name)
+    blocked = settings.load()["blocked_apps"]
+    if not any(_is_same(app, known) for known in blocked):
+        settings.update(blocked_apps=[*blocked, app])
+    return app
+
+
+def _is_same(name: str, blocked: str) -> bool:
+    """However it is written, and with or without its maker: a block on Chrome also covers Google Chrome."""
+    ways, others = (["".join(words) for words in _with_and_without_maker(_words(n))] for n in (name, blocked))
+    return ways[0] in others or others[0] in ways
+
+
+def is_blocked(name: str) -> bool:
+    return any(_is_same(name, blocked) for blocked in settings.load()["blocked_apps"])
+
+
+def allow(name: str) -> str:
+    """Undo block(). Returns the full name of the app."""
+    blocked = settings.load()["blocked_apps"]
+    freed = [known for known in blocked if _is_same(name, known)]
+    if not freed:  # a part of the name, or misheard
+        name = _only(name)
+        freed = [known for known in blocked if _is_same(name, known)]
+    if not freed:
+        raise AppError(f"{name} is not blocked.")
+    settings.update(blocked_apps=[known for known in blocked if known not in freed])
+    return freed[0]
+
+
+def _only(name: str) -> str:
+    matches = _best(name)
+    if len(matches) > 1:
+        raise AppError(_question(matches))
+    return matches[0].name

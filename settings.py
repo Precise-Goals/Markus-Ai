@@ -17,8 +17,8 @@ class Setting(NamedTuple):
     default: Any
     help: str
     choices: tuple = ()
-    longest: int = 0  # characters, for a text or each text in a list
-    most: int = 0  # entries in a list
+    longest: int = 0  # characters, for a text, each text in a list or each name in a table
+    most: int = 0  # entries in a list or table
     folder: bool = False
 
 
@@ -46,10 +46,16 @@ SETTINGS = {
     "vision_model": Setting("", "Model for looking at the screen. Empty picks one that can see", longest=200),
     "model_files": Setting([], "Your own GGUF files outside the models folder", longest=260, most=30),
     "context": Setting(4096, "How much text the model can see at once, in tokens", choices=(2048, 4096, 8192)),
+    "custom_apps": Setting({}, "Apps you added yourself, each with its file", longest=60, most=100),
+    "blocked_apps": Setting([], "Apps the assistant must not open", longest=200, most=200),
     "models_dir": Setting("", "Folder for AI models. Empty uses the standard place", folder=True),
 }
 
 KINDS = {str: "text", bool: "on or off", int: "a whole number", list: "a list", dict: "a table"}
+
+
+def is_app_file(path: str) -> bool:
+    return os.path.isabs(path) and path.lower().endswith((".exe", ".lnk"))
 
 
 def check(key: str, value: Any) -> Any:
@@ -74,7 +80,9 @@ def check(key: str, value: Any) -> Any:
         raise ValueError(f"{key} must be one of: {', '.join(map(str, rule.choices))}.")
     if key == "ai_name" and not value:
         raise ValueError("ai_name cannot be empty.")
-    texts = value if isinstance(value, list) else [value]
+    if key == "custom_apps" and not all(isinstance(path, str) and is_app_file(path) for path in value.values()):
+        raise ValueError("custom_apps must hold full paths of .exe or .lnk files.")
+    texts = value if isinstance(value, (list, dict)) else [value]
     if rule.longest and any(not isinstance(t, str) or len(t) > rule.longest for t in texts):
         raise ValueError(f"{key} can be at most {rule.longest} characters long.")
     if rule.most and len(value) > rule.most:

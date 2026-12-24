@@ -1,10 +1,12 @@
 import json
 import subprocess
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+import settings
 from features import apps
-from features.apps import App, AppError, chosen, find, list_apps, open_app
+from features.apps import AppError, add_app, allow, block, chosen, find, list_apps, open_app, remove_app
 
 SYSTEM = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}"
 START_MENU = {
@@ -33,7 +35,8 @@ def start_menu(names, **reply):
 
 class AppsTest(unittest.TestCase):
     def setUp(self):
-        apps._start_apps = []
+        settings.SETTINGS_FILE.unlink(missing_ok=True)
+        apps._start_apps = None
 
 
 class ListTest(AppsTest):
@@ -70,9 +73,9 @@ class ListTest(AppsTest):
         with start_menu(START_MENU):
             list_apps()
         with start_menu({}, side_effect=FileNotFoundError()):
-            with self.assertRaises(AppError):
-                list_apps(refresh=True)
-            self.assertEqual(len(list_apps()), len(START_MENU))
+            self.assertEqual(len(list_apps(refresh=True)), len(START_MENU))
+            with self.assertRaisesRegex(AppError, "couldn't find an app called spotify"):
+                open_app("spotify")
 
 
 class FindTest(AppsTest):
@@ -206,10 +209,101 @@ class OpenTest(AppsTest):
             self.popen.assert_called_once_with([apps.EXPLORER, "shell:AppsFolder\\" + self.MENU[name]])
         self.startfile.assert_not_called()
 
+    def file(self, name):
+        path = settings.DATA_ROOT / "Tools" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        self.addCleanup(path.unlink, missing_ok=True)
+        return str(path)
+
     def test_opens_a_file_the_user_added(self):
-        apps._start(App("Tool", r"D:\Tools\tool.exe", custom=True))
-        self.startfile.assert_called_once_with(r"D:\Tools\tool.exe", cwd=r"D:\Tools")
+        path = self.file("tool.exe")
+        add_app(" My  Tool ", f'"{path}"')
+        self.assertEqual(open_app("my tool"), "Opening My Tool.")
+        self.startfile.assert_called_once_with(path, cwd=str(Path(path).parent))
         self.popen.assert_not_called()
+
+    def test_an_added_app_wins_over_one_from_windows(self):
+        for name in ("google chrome", "Chrome"):
+            path = self.file("other.lnk")
+            add_app(name, path)
+            open_app("chrome")
+            self.startfile.assert_called_with(path, cwd=str(Path(path).parent))
+            remove_app(name.upper())
+        self.popen.assert_not_called()
+        open_app("chrome")
+        self.popen.assert_called_once()
+
+    def test_added_apps_work_without_a_list_from_windows(self):
+        add_app("Tool", self.file("tool.exe"))
+        with start_menu({}, side_effect=FileNotFoundError()) as run:
+            self.assertEqual([open_app("tool"), open_app("tool")], ["Opening Tool."] * 2)
+            self.assertEqual(run.call_count, 1)
+            with self.assertRaisesRegex(AppError, "couldn't find an app called chrome"):
+                open_app("chrome")
+        self.assertEqual(open_app("chrome"), "Opening Google Chrome.")  # Windows answers again
+
+    def test_a_deleted_file_is_named(self):
+        path = self.file("gone.exe")
+        add_app("Gone", path)
+        Path(path).unlink()
+        with self.assertRaises(AppError) as problem:
+            open_app("gone")
+        self.assertIn(path, str(problem.exception))
+        self.assert_nothing_started()
+
+    def test_only_programs_that_exist_can_be_added(self):
+        for name, path, reason in (
+            ("Script", self.file("run.bat"), "Only .exe and .lnk"),
+            ("Missing", str(settings.DATA_ROOT / "missing.exe"), "no file at .*missing.exe"),
+            ("!!!", self.file("tool.exe"), "give the app a name"),
+            ("x" * 61, self.file("tool.exe"), "up to 60 letters"),
+        ):
+            with self.assertRaisesRegex(AppError, reason):
+                add_app(name, path)
+        with self.assertRaisesRegex(AppError, "not added an app called Nope"):
+            remove_app("Nope")
+        self.assertEqual(settings.load()["custom_apps"], {})
+
+    def test_a_blocked_app_stays_closed(self):
+        self.assertEqual(block("chrome"), "Google Chrome")
+        self.assertEqual(block("Google Chrome"), "Google Chrome")
+        self.assertEqual(settings.load()["blocked_apps"], ["Google Chrome"])
+        with self.assertRaisesRegex(AppError, "Google Chrome is blocked.*Settings, under Apps"):
+            open_app("chrome kholo")
+        self.assert_nothing_started()
+        self.assertEqual(allow("krom"), "Google Chrome")
+        self.assertEqual(open_app("chrome"), "Opening Google Chrome.")
+        with self.assertRaisesRegex(AppError, "not blocked"):
+            allow("chrome")
+
+    def test_a_block_covers_every_way_to_write_the_name(self):
+        add_app("Chrome", self.file("other.exe"))
+        block("chrome")
+        for blocked in (None, "chrome", "GOOGLE  chrome", "Google-Chrome"):  # the last ones typed by hand
+            if blocked:
+                settings.update(blocked_apps=[blocked])
+            for said in ("chrome", "google chrome", "गूगल क्रोम"):
+                with self.subTest(blocked=blocked, said=said), self.assertRaisesRegex(AppError, "is blocked"):
+                    open_app(said)
+        add_app("My Tool", self.file("tool.exe"))
+        block("my tool")
+        remove_app("My Tool")
+        add_app("My-Tool", self.file("tool.exe"))
+        with self.assertRaisesRegex(AppError, "My-Tool is blocked"):
+            open_app("my tool")
+        self.assert_nothing_started()
+
+    def test_a_block_leaves_similar_apps_alone(self):
+        settings.update(blocked_apps=["Google Excel 2024", "Microsoft Excel", "Git"])
+        for said in ("excel", "git bash"):
+            self.assertTrue(open_app(said).startswith("Opening "), said)
+
+    def test_blocking_needs_one_clear_app(self):
+        with self.assertRaisesRegex(AppError, "Did you mean Git Bash"):
+            block("git")
+        settings.update(blocked_apps=["Removed App"])
+        self.assertEqual(allow("removed app"), "Removed App")
 
     def test_free_text_starts_nothing(self):
         for said in ("spotify", r"C:\Windows\System32\cmd.exe", "calculator & del *", "chrome https://example.com",

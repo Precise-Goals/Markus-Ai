@@ -44,6 +44,16 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(settings.load()["theme"], "dark")
         self.assertIn("theme must be", settings.problem())
 
+    def test_only_program_files_can_be_apps(self):
+        for path in ("C:\\evil.bat", "tool.exe", "C:\\tool.exe /c calc", "https://example.com/tool.exe", 5):
+            self.write(json.dumps({"custom_apps": {"Tool": path}}))
+            self.assertEqual(settings.load()["custom_apps"], {}, path)
+        settings.update(custom_apps={"Tool": "C:\\Tools\\tool.EXE"})
+        self.assertEqual(settings.load()["custom_apps"], {"Tool": "C:\\Tools\\tool.EXE"})
+        for wrong in ({"x" * 61: "C:\\tool.exe"}, []):
+            with self.assertRaises(ValueError):
+                settings.update(custom_apps=wrong)
+
     def test_a_failed_save_keeps_the_old_file(self):
         settings.update(theme="light")
         with patch("os.replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
