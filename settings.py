@@ -26,6 +26,8 @@ SETTINGS = {
     "username": Setting("", "Your name", longest=40),
     "ai_name": Setting("Markus", "The assistant's name", longest=30),
     "gender": Setting("female", "The assistant's gender", choices=("female", "male", "neutral")),
+    "avatar": Setting("auto", "The assistant's face. auto picks one that fits the gender",
+                      choices=("auto", "haru", "mao", "ren", "wanko")),
     "persona": Setting("partner", "How the assistant behaves",
                        choices=("partner", "cheerful", "calm", "professional", "witty")),
     "persona_notes": Setting("", "Extra wishes for the persona, in your own words", longest=300),

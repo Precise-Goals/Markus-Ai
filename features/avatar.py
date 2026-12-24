@@ -70,6 +70,13 @@ AVATARS = {
 }
 
 
+def pick(s: dict) -> str:
+    """The avatar the user chose, or the first one that fits the assistant's gender."""
+    if s["avatar"] != "auto":
+        return s["avatar"]
+    return next(name for name, avatar in AVATARS.items() if avatar.gender == s["gender"])
+
+
 def _manifest(folder: Path, name: str) -> Path:
     return folder / f"{AVATARS[name].title}.model3.json"
 

@@ -30,6 +30,13 @@ class ListTest(unittest.TestCase):
     def test_every_gender_has_an_avatar(self):
         self.assertEqual({a.gender for a in AVATARS.values()}, set(settings.SETTINGS["gender"].choices))
 
+    def test_the_avatar_follows_the_gender_unless_the_user_chose_one(self):
+        self.assertEqual(settings.SETTINGS["avatar"].choices, ("auto", *AVATARS))
+        s = settings.load()
+        chosen = [avatar.pick({**s, "gender": gender}) for gender in ("female", "male", "neutral")]
+        self.assertEqual(chosen, ["haru", "ren", "wanko"])
+        self.assertEqual(avatar.pick({**s, "gender": "male", "avatar": "mao"}), "mao")
+
 
 class DownloadTest(unittest.TestCase):
     """Downloads Ren from a pretend server that holds LIST and one short text per file."""
