@@ -7,6 +7,7 @@ from unittest.mock import patch
 import cli
 import settings
 from Core import llama_server
+from Core.downloads import Component, DownloadError
 
 
 class CliTest(unittest.TestCase):
@@ -72,6 +73,20 @@ class CliTest(unittest.TestCase):
             vault().erase.assert_called_once()
             with patch.object(cli, "older_copies", return_value=[Path("D:/old/chroma_db")]):
                 self.assertIn("chroma_db", self.run_it("memory", "erase", "--yes")[0])
+
+    def test_setup_downloads_only_after_a_yes(self):
+        part = Component("m", "Chat model", "https://example.com/m", 10, "", Path("m"))
+        with patch.object(cli, "missing", return_value=[part]), patch.object(cli, "install") as install, \
+                patch("features.avatar.installed", return_value=False), patch("features.avatar.download") as avatar:
+            self.assertEqual(self.run_it("setup", typed=["no"])[1], 1)
+            install.assert_not_called()
+            text, code = self.run_it("setup", typed=["yes", "no"])
+            self.assertEqual(code, 0)
+            install.assert_called_once()
+            avatar.assert_not_called()
+            self.assertIn("Live2D", text)
+            install.side_effect = DownloadError("The disk is full.")
+            self.assertEqual(self.run_it("setup", "--yes")[1], 1)
 
     def test_models(self):
         folder = Path(settings.DATA_ROOT, "models")

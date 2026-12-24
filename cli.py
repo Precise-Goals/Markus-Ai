@@ -5,9 +5,10 @@ import sys
 
 import settings
 from config import adopt_old_data, older_copies
-from Core.downloads import DownloadError, add_model
+from Core.downloads import DownloadError, add_model, install, missing
 from Core.llama_server import EngineError, find_models, pick
 from features import apps
+from features.avatar import AvatarError
 
 GIB = 1024 ** 3
 
@@ -120,6 +121,35 @@ def manage_apps(args):
             print(f"{apps.allow(name)} may be opened again.")
 
 
+def setup(args):
+    from features import avatar
+
+    parts = missing(vision=args.vision)
+    if parts:
+        for part in parts:
+            print(f"  {part.title}  {part.size / GIB:.1f} GB")
+        if not args.yes and not _confirm(f"Download {sum(p.size for p in parts) / GIB:.1f} GB?"):
+            return 1
+        for part in parts:
+            install(part, on_progress=_progress(part.title))
+            print()
+    name = avatar.pick(settings.load())
+    if not avatar.installed(name):
+        title = avatar.AVATARS[name].title
+        print(f"\nThe avatar {title} comes from its maker, Live2D Inc.\n{avatar.NOTICE}\n{avatar.TERMS}")
+        if args.yes or _confirm(f"Accept these terms and download {title}?"):
+            avatar.download(name, on_progress=_progress(title))
+            print()
+    print("Everything is ready. Start with: markus-ai")
+
+
+def _progress(title: str):
+    def show(done: int, total: int):
+        share = done / total if total else 0
+        print(f"\r{title[:28]:28} [{'#' * int(share * 30):30}] {share:4.0%}", end="", flush=True)
+    return show
+
+
 def window(args):
     from app import main as open_window
 
@@ -162,6 +192,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--vision", action="store_true", help="use it for looking at the screen")
     command("apps", manage_apps, "the apps your companion can open",
             ("list", "open", "add", "remove", "block", "allow"), "an app's name; to add one also its .exe or .lnk file")
+    sub = command("setup", setup, "download what is missing")
+    sub.add_argument("--vision", action="store_true", help="also what is needed to look at the screen")
+    sub.add_argument("--yes", action="store_true", help="download and accept the avatar's terms without asking")
     return parser
 
 
@@ -172,7 +205,7 @@ def main(argv=None) -> int:
     adopt_old_data()
     try:
         return args.run(args) or 0
-    except (ValueError, EngineError, DownloadError) as problem:
+    except (ValueError, EngineError, DownloadError, AvatarError) as problem:
         print(problem, file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):
