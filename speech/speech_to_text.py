@@ -20,6 +20,7 @@ import collections
 import logging
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -31,6 +32,7 @@ warnings.filterwarnings("ignore")
 logging.getLogger("faster_whisper").setLevel(logging.ERROR)
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 
+import settings
 from config import (
     DEEP_LISTEN_PAUSE_SEC,
     MIC_RMS_THRESHOLD,
@@ -40,7 +42,7 @@ from config import (
     VAD_SPEECH_START,
 )
 from speech.voice_layer import loudness
-from sysutils import safe_print, tracker
+from sysutils import safe_print
 
 # ---------------------------------------------------------
 # Dynamic CUDA DLL Setup for Windows
@@ -100,13 +102,9 @@ LOST_AFTER_SEC = 2.0             # A working microphone sends about 30 blocks a 
 MIN_SPEECH_DURATION_SEC = 0.30   # Ignores clicks and other short noises
 MIC_FULL_VOLUME = 0.1            # RMS of a loud voice near a laptop, shown as level 1
 
-# Initial prompt to anchor Whisper towards English, Hindi, and Hinglish without foreign hallucination
-LANGUAGE_PROMPT = (
-    "The conversation is in English and Hindi (Hinglish). "
-    "Examples: Hello Markus, how are you? "
-    "Aap kaise ho? What is the weather today? "
-    "Dhanyawad, thank you very much."
-)
+# Shows Whisper both alphabets. With Hindi in Latin letters here, it translated Hindi into English.
+EXAMPLE = "Hello {0}, open Notepad. नमस्ते, आप कैसे हैं? मौसम कैसा है? Battery कितनी है? अलविदा। Bye, {0}."
+DOUBTFUL = -0.7  # confidence of a single word: noise measured below -0.78, clear speech above -0.40
 
 
 class ConversationalSTT:
@@ -226,7 +224,6 @@ class ConversationalSTT:
             self.blank_pause_count = 0
             self.muted = False
             self.state = self.STATE_LISTENING
-            tracker.step_pipeline_finished()
             self.on_listening()
 
     def set_deep_listening(self, enabled: bool):
@@ -277,6 +274,30 @@ class ConversationalSTT:
                     self.on_problem(f"Listening had a problem and goes on: {e}")
                 time.sleep(0.2)
 
+    def _transcribe(self, audio: np.ndarray, language="en", multilingual=True) -> str:
+        """multilingual still finds the language, but while it transcribes. Without a
+        language, Whisper reads the audio twice, and the user waits twice as long."""
+        segments, _ = self.model.transcribe(
+            audio,
+            language=language,
+            multilingual=multilingual,
+            beam_size=1,
+            best_of=1,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            initial_prompt=EXAMPLE.format(settings.load()["ai_name"]),
+            without_timestamps=True,
+            vad_filter=False,
+            compression_ratio_threshold=2.4,
+            no_speech_threshold=0.6,
+            log_prob_threshold=-1.0,
+            repetition_penalty=1.15,
+        )
+        return " ".join(
+            segment.text.strip() for segment in segments
+            if " " in segment.text.strip() or segment.avg_logprob > DOUBTFUL
+        ).strip()
+
     def _transcription_worker(self):
         """Dedicated background transcription thread."""
         while self.running:
@@ -291,24 +312,9 @@ class ConversationalSTT:
                 if max_amp > 1e-4:
                     audio_data = (audio_data / max_amp) * 0.92
 
-                # Transcribe with Whisper large-v3-turbo
-                # Auto-detect language with Hinglish/English bias prompt
-                segments, info = self.model.transcribe(
-                    audio_data,
-                    beam_size=1,
-                    best_of=1,
-                    temperature=0.0,
-                    condition_on_previous_text=False,
-                    initial_prompt=LANGUAGE_PROMPT,
-                    without_timestamps=True,
-                    vad_filter=False,
-                    compression_ratio_threshold=2.4,
-                    no_speech_threshold=0.6,
-                    log_prob_threshold=-1.0,
-                    repetition_penalty=1.15,
-                )
-
-                text = " ".join(seg.text.strip() for seg in segments).strip()
+                text = self._transcribe(audio_data)
+                if re.search("[\u0600-\u06ff]", text):  # short Hindi sentences sometimes come out as Urdu
+                    text = self._transcribe(audio_data, language="hi", multilingual=False)
 
                 # Clean repetitive looping phrases (e.g. 'the, the, the, the')
                 if text:
@@ -329,7 +335,6 @@ class ConversationalSTT:
                     text = " ".join(cleaned_words).strip()
 
                 if text and len(text) > 1:
-                    tracker.step_transcription_complete(text)
                     with self.state_lock:
                         self.state = self.STATE_PROCESSING
                     self.on_heard(text)
@@ -337,7 +342,7 @@ class ConversationalSTT:
                     # Empty or noise hallucination: unlock and resume listening cleanly
                     self.resume_listening()
             except Exception as e:
-                safe_print(f"[Could not transcribe that: {e}]")
+                self.on_problem(f"I could not understand that ({e}). Please say it again.")
                 self.resume_listening()
             finally:
                 self.transcribe_queue.task_done()
@@ -450,8 +455,6 @@ class ConversationalSTT:
                                 # Lock pipeline into TRANSCRIBING: mic is muted and cannot start another turn!
                                 self.state = self.STATE_TRANSCRIBING
                                 self.muted = True
-                                tracker.new_turn()
-                                tracker.step_audio_captured(full_speech.tobytes(), speech_duration)
                                 self.transcribe_queue.put(full_speech)
                             else:
                                 self.state = self.STATE_LISTENING

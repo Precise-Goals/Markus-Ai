@@ -64,6 +64,23 @@ class HearingTest(unittest.TestCase):
         run_until(ear, ear._process_audio_loop, lambda: len(levels) == 2)
         self.assertEqual((len(levels), levels[-1]), (2, 0))
 
+    def test_hindi_is_never_written_in_urdu_letters(self):
+        heard = []
+        ear = make_ear(on_heard=heard.append)
+        self.addCleanup(setattr, ear.model.transcribe, "side_effect", None)
+        ear.model.transcribe.side_effect = lambda audio, language, **options: (
+            [MagicMock(text="تم کیسی ہو؟" if language == "en" else "तुम कैसी हो?")], None)
+        ear.transcribe_queue.put(np.ones(16000, dtype=np.float32))
+        run_until(ear, ear._transcription_worker, lambda: heard)
+        self.assertEqual(heard, ["तुम कैसी हो?"])
+
+    def test_a_doubtful_single_word_is_noise(self):
+        ear = make_ear()
+        for text, sure, heard in ((" झाल", -0.8, ""), (" Alvida.", -0.3, "Alvida."), (" open it", -0.9, "open it")):
+            with patch.object(ear, "model") as model:
+                model.transcribe.return_value = [MagicMock(text=text, avg_logprob=sure)], None
+                self.assertEqual(ear._transcribe(np.ones(9, dtype=np.float32)), heard)
+
     def test_a_microphone_that_was_unplugged_is_used_again(self):
         ear = make_ear(on_problem=Mock())
         plans = ["works for a moment", "error", "error", "works"]

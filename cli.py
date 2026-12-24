@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+import threading
 
 import settings
 from config import adopt_old_data, older_copies
@@ -168,25 +169,28 @@ def chat(args):
     from features import terminal_face
     from markus_core import MarkusCore
 
+    talk = args.command == "talk"
     if args.words:
         return _ask_once(MarkusCore, " ".join(args.words))
     if not args.plain and sys.stdin.isatty() and sys.stdout.isatty() and terminal_face.room_for_face(*os.get_terminal_size()):
         try:
-            return terminal_face.run(MarkusCore, hear=False)
+            return terminal_face.run(MarkusCore, hear=talk)
         except AvatarError as e:
             print(f"{e}\nTo download what is missing, run: markus-ai setup\nFor now we talk without the face.\n")
-    return _plain_chat(MarkusCore)
+    return _plain_chat(MarkusCore, talk)
 
 
-def _plain_chat(core_class):
+def _plain_chat(core_class, talk: bool):
     """The same conversation as simple lines, for small terminals, pipes and screen readers."""
-    name, over, speaking = settings.load()["ai_name"], False, False
+    name, over, speaking = settings.load()["ai_name"], threading.Event(), False
 
     def on_event(kind, value):
-        nonlocal over, speaking
+        nonlocal speaking
         if kind == "word":
             print(value if speaking else f"{name}: {value}", end="", flush=True)
             speaking = True
+        elif kind == "heard" and talk:
+            print(f"You: {value}")
         elif kind in ("answer", "error"):
             if speaking:
                 print()
@@ -194,12 +198,15 @@ def _plain_chat(core_class):
             if kind == "error":
                 print(value, flush=True)
         elif kind == "bye":
-            over = True
+            over.set()
 
-    core = core_class(on_event, hear=False, speak=False)
+    core = core_class(on_event, hear=talk, speak=talk)
+    start = threading.Thread(target=core.start, daemon=True)
     try:
-        core.start()  # ends after the greeting, because nobody listens
-        while not over:
+        start.start()
+        while start.is_alive() and not over.wait(0.1):  # it ends when nobody listens (any more)
+            pass
+        while not over.is_set():
             core.respond(input("> "))
     except EOFError:  # the end of a pipe
         print()
@@ -258,9 +265,13 @@ def _parser() -> argparse.ArgumentParser:
         return sub
 
     command("window", window, "open the window")
-    sub = command("chat", chat, "type with your companion, face to face")
-    sub.add_argument("--plain", action="store_true", help="just text, without the face")
-    sub.add_argument("words", nargs="*", help="one question: prints the answer and ends")
+    for name, help in (("chat", "type with your companion, face to face"), ("talk", "speak with your companion")):
+        sub = command(name, chat, help)
+        sub.add_argument("--plain", action="store_true", help="just text, without the face")
+        if name == "chat":
+            sub.add_argument("words", nargs="*", help="one question: prints the answer and ends")
+        else:
+            sub.set_defaults(words=[])
     sub = command("settings", show_settings, "show or change settings")
     sub.add_argument("key", nargs="?", help="one setting, for example persona")
     sub.add_argument("value", nargs="*", help="its new value")

@@ -155,6 +155,7 @@ class CliTest(unittest.TestCase):
             self.assertEqual(self.run_it("chat", "hello"), ("Hi there.\n", 0))
             self.assertEqual(self.run_it("chat", "--plain", typed=["hello"]),
                              ("Markus: Hello.\nMarkus: Hi there.\n\n", 0))
+            self.assertIn("You: hello\nMarkus: Hi there.\n", self.run_it("talk", "--plain", typed=["hello"])[0])
 
     def test_the_window_opens_without_a_command(self):
         with patch.object(cli, "window", return_value=0) as window:
