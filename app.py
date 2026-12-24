@@ -16,27 +16,25 @@ Framework: PyQt6 (Offline capable, borderless frameless canvas, live backend int
 ================================================================================
 """
 
-import datetime
-import glob
 import hashlib
 import os
 import sys
 import threading
 import time
 import urllib.request
+from contextlib import suppress
 from typing import List, Optional
 
+import psutil
 from PyQt6.QtCore import (
     QPoint,
     Qt,
     QThread,
-    QTimer,
     pyqtSignal,
 )
 from PyQt6.QtGui import (
     QCloseEvent,
     QColor,
-    QFontDatabase,
     QIcon,
     QKeyEvent,
     QMouseEvent,
@@ -60,8 +58,9 @@ from PyQt6.QtWidgets import (
 )
 
 import settings
-from config import ASSETS_DIR, FONTS_DIR, MODELS_DIR
-from ui.ring import RadialSpectrumWidget
+from config import ASSETS_DIR, MODELS_DIR
+from ui import theme
+from ui.talk import TalkPage
 
 # Required Local Models for Offline JARVIS Pipeline (Cryptographically Verified)
 REQUIRED_MODELS = {
@@ -96,13 +95,6 @@ REQUIRED_MODELS = {
         ],
     },
 }
-
-def setup_poppins_font() -> str:
-    """Load the Poppins files that ship with Markus."""
-    for path in glob.glob(os.path.join(FONTS_DIR, "*.ttf")):
-        QFontDatabase.addApplicationFont(path)
-    return "Poppins" if "Poppins" in QFontDatabase.families() else "Segoe UI"
-
 
 # ------------------------------------------------------------------------------
 # NATIVE WINDOWS 11 / MODERN CAPTION BUTTONS
@@ -428,8 +420,17 @@ class CoreThread(QThread):
             self.event.emit("error", f"Markus could not start ({e}). Close this window, then open it again.")
 
     def stop(self):
+        """End everything within two seconds. A model that is still loading does not hold the program up."""
+        self.blockSignals(True)
         if self.core:
-            self.core.shutdown()
+            ending = threading.Thread(target=self.core.shutdown, daemon=True)
+            ending.start()
+            ending.join(1.5)
+        self.wait(300)
+        for process in psutil.Process().children(recursive=True):
+            with suppress(psutil.Error):
+                if process.name() == "llama-server.exe":  # one that was just starting
+                    process.kill()
 
     def wake(self):
         """Listen again after a long silence."""
@@ -837,119 +838,6 @@ class AssetVerificationView(QWidget):
 
 
 # ------------------------------------------------------------------------------
-# SCREEN 2: THE IDLE SLATE (MATCHING USER REFERENCE UI)
-# ------------------------------------------------------------------------------
-class IdleSlateView(QWidget):
-    """
-    Visual Hierarchy Matching User Reference:
-      1. Digital Time with Seconds: '03:09:56 AM' (Small, clean font as requested)
-      2. Date below Time: 'Friday, September 04, 2026' (Subtle muted steel blue)
-      3. Large Center Greeting: 'Welcome back, [User Name]'
-      4. Subtitle: 'How can I assist you today?' (Dynamic speech/transcription updates)
-      5. Circular Radial Audio Visualizer with animated scale & 'LISTENING'/'SPEAKING' HUD.
-    """
-
-    def __init__(self, font_family: str, username: str, is_dark_mode: bool = True):
-        super().__init__()
-        self.font_family = font_family
-        self.username = username
-        self.is_dark_mode = is_dark_mode
-        self._answer = ""
-
-        layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setContentsMargins(40, 16, 40, 16)
-        layout.setSpacing(0)
-
-        # 1. Elegant Digital Time (Small font with seconds: '03:09:56 AM')
-        self.time_label = QLabel()
-        self.time_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.time_label)
-
-        layout.addSpacing(3)
-
-        # 2. Date String below Time ('Friday, September 04, 2026')
-        self.date_label = QLabel()
-        self.date_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.date_label)
-
-        layout.addSpacing(16)
-
-        # 3. Center Greeting: 'Welcome back, Sarthak'
-        self.greeting_label = QLabel(f"Welcome back, {self.username}")
-        self.greeting_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.greeting_label)
-
-        layout.addSpacing(8)
-
-        # 4. Subtitle Status: 'How can I assist you today?'
-        self.subtitle_label = QLabel("Initializing core systems...")
-        self.subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.subtitle_label)
-
-        layout.addSpacing(22)
-
-        # 5. Circular Radial Audio Spectrum Visualizer (Image 2 style)
-        self.visualizer = RadialSpectrumWidget(self, is_dark_mode=self.is_dark_mode)
-        layout.addWidget(self.visualizer, alignment=Qt.AlignmentFlag.AlignCenter)
-
-        # Live Clock Timer (updates every second)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._update_clock)
-        self.timer.start(1000)
-        self._update_clock()
-
-        self.set_theme(self.is_dark_mode)
-
-    def _update_clock(self):
-        now = datetime.datetime.now()
-        self.time_label.setText(now.strftime("%I:%M:%S %p"))
-        self.date_label.setText(now.strftime("%A, %B %d, %Y"))
-
-    def on_event(self, kind: str, value):
-        if kind == "state":
-            self.visualizer.set_state(value)
-        elif kind == "level":
-            self.visualizer.set_level(value)
-        elif kind == "heard":
-            self.subtitle_label.setText(value)
-            self._answer = ""
-        elif kind == "word":
-            self._answer += value
-            self.subtitle_label.setText(self._answer)
-
-    def set_username(self, name: str):
-        self.username = name
-        self.greeting_label.setText(f"Welcome back, {self.username}")
-
-    def set_theme(self, is_dark_mode: bool):
-        self.is_dark_mode = is_dark_mode
-        self.visualizer.set_theme(is_dark_mode)
-
-        text_color = "#F5F5F7" if self.is_dark_mode else "#1D1D1F"
-        muted_color = "#86868B" if self.is_dark_mode else "#6E6E73"
-        date_color = "#6C8EA8" if self.is_dark_mode else "#4A7090"
-
-        # Small, clean digital clock font
-        self.time_label.setStyleSheet(
-            f"font-family: '{self.font_family}'; font-size: 26px; font-weight: 300; "
-            f"color: {text_color}; letter-spacing: 1.5px;"
-        )
-        self.date_label.setStyleSheet(
-            f"font-family: '{self.font_family}'; font-size: 12px; font-weight: 400; "
-            f"color: {date_color}; letter-spacing: 0.5px;"
-        )
-        self.greeting_label.setStyleSheet(
-            f"font-family: '{self.font_family}'; font-size: 34px; font-weight: 300; "
-            f"color: {text_color}; letter-spacing: -0.6px;"
-        )
-        self.subtitle_label.setStyleSheet(
-            f"font-family: '{self.font_family}'; font-size: 15px; font-weight: 400; "
-            f"color: {muted_color}; letter-spacing: 0.2px;"
-        )
-
-
-# ------------------------------------------------------------------------------
 # MAIN APPLICATION CONTROLLER
 # ------------------------------------------------------------------------------
 class MarkusApp(QWidget):
@@ -957,8 +845,9 @@ class MarkusApp(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.font_family = setup_poppins_font()
-        self.is_dark_mode = True
+        s = settings.load()
+        self.font_family = QApplication.font().family()
+        self.is_dark_mode = s["theme"] == "dark"
 
         # Borderless Minimalist Canvas Configuration
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
@@ -986,7 +875,7 @@ class MarkusApp(QWidget):
         self.stack = QStackedWidget(self)
         root_layout.addWidget(self.stack)
 
-        self.username = settings.load()["username"]
+        self.username = s["username"]
         missing_models = self._check_missing_models()
 
         if not self.username:
@@ -1000,7 +889,7 @@ class MarkusApp(QWidget):
             self.stack.addWidget(self.asset_view)
             self.stack.setCurrentWidget(self.asset_view)
         else:
-            self._show_idle_slate()
+            self._show_talk()
 
         self._apply_global_theme()
 
@@ -1014,14 +903,14 @@ class MarkusApp(QWidget):
 
     def _on_theme_toggled(self):
         self.is_dark_mode = self.header.is_dark_mode
+        settings.update(theme="dark" if self.is_dark_mode else "light")
         self._apply_global_theme()
 
     def _apply_global_theme(self):
-        bg_color = "#000000" if self.is_dark_mode else "#F5F5F7"
-        self.setStyleSheet(f"background-color: {bg_color};")
-
-        if hasattr(self, "idle_view") and self.idle_view:
-            self.idle_view.set_theme(self.is_dark_mode)
+        s = settings.load()
+        self.setStyleSheet(theme.style_sheet(theme.colors(s)))
+        if hasattr(self, "talk"):
+            self.talk.apply(s)
         if hasattr(self, "onboarding_view") and self.onboarding_view:
             self.onboarding_view.set_theme(self.is_dark_mode)
         if hasattr(self, "asset_view") and self.asset_view:
@@ -1049,20 +938,18 @@ class MarkusApp(QWidget):
             self.stack.addWidget(self.asset_view)
             self.stack.setCurrentWidget(self.asset_view)
         else:
-            self._show_idle_slate()
+            self._show_talk()
 
     def _on_assets_ready(self):
-        self._show_idle_slate()
+        self._show_talk()
 
-    def _show_idle_slate(self):
-        self.idle_view = IdleSlateView(self.font_family, self.username, is_dark_mode=self.is_dark_mode)
-        self.stack.addWidget(self.idle_view)
-        self.stack.setCurrentWidget(self.idle_view)
-        self._start_agent_worker()
-
-    def _start_agent_worker(self):
+    def _show_talk(self):
+        self.talk = TalkPage()
+        self.talk.apply(settings.load())
+        self.stack.addWidget(self.talk)
+        self.stack.setCurrentWidget(self.talk)
         self.core_thread = CoreThread()
-        self.core_thread.event.connect(self.idle_view.on_event)
+        self.core_thread.event.connect(self.talk.on_event)
         self.core_thread.start()
 
     def keyPressEvent(self, event: QKeyEvent):
@@ -1081,13 +968,17 @@ class MarkusApp(QWidget):
         super().keyPressEvent(event)
 
     def _wake_from_standby(self):
-        if hasattr(self, "core_thread") and self.idle_view.visualizer.state == "STANDBY":
+        if hasattr(self, "talk") and self.talk.resting:
             self.core_thread.wake()
 
+    def busy(self) -> bool:
+        return threading.active_count() > 1 or hasattr(self, "talk") and self.core_thread.isRunning()
+
     def closeEvent(self, event: QCloseEvent):
-        """Clean shutdown of background agent threads on app exit."""
-        if hasattr(self, "core_thread"):
+        self.hide()
+        if hasattr(self, "talk"):
             self.core_thread.stop()
+            self.talk.face.portrait.close_avatar()
         event.accept()
 
     def mousePressEvent(self, event: QMouseEvent):
@@ -1101,17 +992,18 @@ class MarkusApp(QWidget):
             event.accept()
 
 
-# ------------------------------------------------------------------------------
-# APPLICATION ENTRYPOINT
-# ------------------------------------------------------------------------------
 def main() -> int:
     from config import adopt_old_data
 
     adopt_old_data()
-    app = QApplication(sys.argv)
+    app = QApplication(sys.argv[:1])
+    app.setFont(theme.font())
     window = MarkusApp()
     window.show()
-    return app.exec()
+    code = app.exec()
+    if window.busy():
+        os._exit(code)  # Python would wait for a model that is still loading
+    return code
 
 
 if __name__ == "__main__":
