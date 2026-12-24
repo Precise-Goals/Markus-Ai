@@ -1,3 +1,4 @@
+import http.client
 import io
 import unittest
 import urllib.error
@@ -20,8 +21,11 @@ class SearchTest(unittest.TestCase):
         )
 
     def test_failures_are_not_results(self):
-        with self.assertRaisesRegex(SearchError, "internet connection"):
-            self.search(side_effect=urllib.error.URLError("offline"))
+        for problem in (urllib.error.URLError("offline"), http.client.IncompleteRead(b"half a page")):
+            with self.assertRaisesRegex(SearchError, "internet connection"):
+                self.search(side_effect=problem)
+        with self.assertRaisesRegex(SearchError, "refuses automatic searches"):
+            self.search(return_value=io.BytesIO(b"<p>Unfortunately, bots use DuckDuckGo too.</p>"))
         with self.assertRaisesRegex(SearchError, "no clear results"):
             self.search(return_value=io.BytesIO(b"<html></html>"))
 

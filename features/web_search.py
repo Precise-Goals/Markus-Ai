@@ -6,6 +6,7 @@ Fetches real-time search snippets and summarizes them cleanly.
 """
 
 import html
+import http.client
 import re
 import urllib.parse
 import urllib.request
@@ -23,7 +24,7 @@ def perform_web_search(query: str, max_results: int = 4) -> List[str]:
     """
     clean_query = query.strip()
     if not clean_query:
-        return []
+        raise SearchError("Please say what to search for.")
 
     encoded = urllib.parse.quote_plus(clean_query)
     url = f"https://html.duckduckgo.com/html/?q={encoded}"
@@ -60,8 +61,10 @@ def perform_web_search(query: str, max_results: int = 4) -> List[str]:
             if text and len(text) > 20:
                 cleaned_snippets.append(text)
 
-    except OSError:
+    except (OSError, http.client.HTTPException):
         raise SearchError("I couldn't reach the web search. Please check the internet connection.")
+    if not cleaned_snippets and "bots use DuckDuckGo" in html_content:
+        raise SearchError("The search website refuses automatic searches right now. Please try again later.")
     if not cleaned_snippets:
         raise SearchError(f"I found no clear results for {clean_query}.")
     return cleaned_snippets
