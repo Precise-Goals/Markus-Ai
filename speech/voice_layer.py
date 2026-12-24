@@ -234,8 +234,9 @@ class MarkusVoice:
         self._stop_event.set()
 
     def _prepare(self, sentence: str, problems: list) -> np.ndarray:
-        voice, gender = pick_voice(settings.load(), sentence)  # read again, so that a change applies at once
-        if time.perf_counter() >= self._online_again:
+        s = settings.load()  # read again, so that a change applies at once
+        voice, gender = pick_voice(s, sentence)
+        if s["voice_engine"] == "online" and time.perf_counter() >= self._online_again:
             try:
                 return online_speech(sentence, voice)
             except Exception as error:

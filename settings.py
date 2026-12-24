@@ -36,6 +36,9 @@ SETTINGS = {
                      choices=("auto", "ava-female", "emma-female", "neerja-female-indian", "swara-female-hindi",
                               "andrew-male", "brian-male", "guy-male", "prabhat-male-indian",
                               "madhur-male-hindi")),
+    "voice_engine": Setting("online", "Where the voice is made. online sounds natural, but sends every spoken "
+                                      "sentence to Microsoft. offline uses a Windows voice and sends nothing",
+                            choices=("online", "offline")),
     "memory": Setting(True, "Remember past conversations"),
     "facts": Setting([], "What the assistant always remembers about you", longest=160, most=20),
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),

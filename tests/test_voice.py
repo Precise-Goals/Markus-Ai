@@ -311,6 +311,19 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(written, pieces)
         self.assertEqual(threading.active_count(), before)
 
+    def test_offline_sends_nothing_to_the_internet(self):
+        self.addCleanup(settings.update, voice="auto", voice_engine="online")
+        settings.update(voice="brian-male", voice_engine="offline")
+        self.voice.speak("This is the first one. This is the second one.")
+        self.windows.runAndWait = lambda engine: None
+        with self.assertRaises(VoiceError):
+            self.voice.speak("Not even when the Windows voice fails.")
+        self.assertEqual(self.spoken(), [])
+        self.assertEqual([voice for text, voice, thread in self.windows.calls], ["david", "david"])
+
+    def test_the_setting_says_who_gets_the_text(self):
+        self.assertIn("sends every spoken sentence to Microsoft", settings.SETTINGS["voice_engine"].help)
+
     def test_hindi_is_never_skipped_in_silence(self):
         self.lose_internet()
         with self.assertRaisesRegex(VoiceError, "no Hindi voice"):
