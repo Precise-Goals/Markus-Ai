@@ -36,8 +36,9 @@ class CoreTest(unittest.TestCase):
         self.core.memory = MagicMock()
         self.core.memory.retrieve_context.return_value = "old talk"
 
-    def answer(self, text, context="", picture=b""):
+    def answer(self, text, context="", on_mood=lambda mood: None, picture=b""):
         self.asked = (text, context, picture)
+        on_mood("happy")
         yield from ["Hi ", "there."]
 
     def kinds(self, kind):
@@ -47,7 +48,7 @@ class CoreTest(unittest.TestCase):
         self.core.respond("  hello   you ")
         self.assertEqual(self.asked, ("hello you", "old talk", b""))
         self.assertEqual(self.events, [
-            ("heard", "hello you"), ("state", "THINKING"), ("state", "SPEAKING"),
+            ("heard", "hello you"), ("state", "THINKING"), ("mood", "happy"), ("state", "SPEAKING"),
             ("word", "Hi "), ("word", "there."), ("answer", "Hi there."), ("state", "STANDBY"),
         ])
         self.core.memory.record_interaction_async.assert_called_once_with("hello you", "Hi there.")
@@ -73,6 +74,19 @@ class CoreTest(unittest.TestCase):
             self.core.respond("the second one")
         run.assert_called_once_with("open_app", "Excel")
         self.core.brain.choose_tool.assert_not_called()
+
+    def test_looking_at_the_screen_is_shown(self):
+        self.core.brain.choose_tool.return_value = ("look_at_screen", "what is this")
+        with patch.object(markus_core, "run", return_value=Result(picture=b"jpeg")):
+            self.core.respond("what is this")
+        self.assertEqual(self.asked[2], b"jpeg")
+        self.assertEqual(self.kinds("state"), ["THINKING", "LOOKING", "SPEAKING", "STANDBY"])
+
+    def test_speaking_starts_with_the_first_sound(self):
+        self.core._voice_level(0.0)
+        self.core._voice_level(0.4)
+        self.core._voice_level(0.0)
+        self.assertEqual(self.events, [("level", 0.0), ("state", "SPEAKING"), ("level", 0.4), ("level", 0.0)])
 
     def test_only_talk_is_remembered(self):
         for tool, result in (("look_at_screen", Result(picture=b"jpeg")), ("web_search", Result(context="news")),

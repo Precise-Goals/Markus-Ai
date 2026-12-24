@@ -2,8 +2,9 @@
 
 The window and the terminal both use this class and draw what on_event reports:
 
-  state   STANDBY, LISTENING, THINKING or SPEAKING
+  state   STANDBY, LISTENING, THINKING, LOOKING or SPEAKING
   heard   what the user said or typed
+  mood    one of features.persona.MOODS, before the first word
   word    the next piece of the answer
   level   how loud the voice (or, while listening, the microphone) is, 0 to 1
   answer  the complete answer
@@ -33,7 +34,7 @@ class MarkusCore:
         if speak:
             from speech.voice_layer import MarkusVoice
 
-            self.voice = MarkusVoice(on_level=lambda level: self.on_event("level", level))
+            self.voice = MarkusVoice(on_level=self._voice_level)
 
     # ---- starting and stopping ----------------------------------------------
 
@@ -109,6 +110,8 @@ class MarkusCore:
     def _answer(self, text: str):
         app = chosen(text)  # the answer to "Did you mean A or B?"
         tool, argument = ("open_app", app) if app else self.brain.choose_tool(text)
+        if tool == "look_at_screen":
+            self._set_state("LOOKING")
         try:
             result = run(tool, argument)
         except ToolError as e:
@@ -120,7 +123,9 @@ class MarkusCore:
         context = result.context
         if tool == "chat" and self.memory:
             context = self.memory.retrieve_context(text, top_k=2)
-        said = self._deliver(self.brain.answer(text, context, picture=result.picture))
+        said = self._deliver(self.brain.answer(
+            text, context, on_mood=lambda mood: self.on_event("mood", mood), picture=result.picture,
+        ))
         # Only talk is remembered: the screen can show secrets, and strangers write the web.
         if tool == "chat" and self.memory and said:
             self.memory.record_interaction_async(text, said)
@@ -128,12 +133,13 @@ class MarkusCore:
     def _deliver(self, pieces) -> str:
         """Show and speak the answer piece by piece. Returns the whole text."""
         said = []
-        self._set_state("SPEAKING")
 
         def words():
             for piece in pieces:
                 if self._waiting or self._closing:
                     break
+                if not self.voice:
+                    self._set_state("SPEAKING")
                 said.append(piece)
                 self.on_event("word", piece)
                 yield piece
@@ -148,6 +154,11 @@ class MarkusCore:
         return answer
 
     # ---- reporting ----------------------------------------------------------
+
+    def _voice_level(self, level: float):
+        if level > 0:
+            self._set_state("SPEAKING")  # from the first sound, not from the first word
+        self.on_event("level", level)
 
     def _set_state(self, state: str):
         if state != self._state:
