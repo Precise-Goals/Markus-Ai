@@ -219,6 +219,20 @@ class ChoiceTest(unittest.TestCase):
         self.assertEqual(self.voice(old="guy_conversational"), "en-US-GuyNeural")
         self.assertEqual(self.voice(old="en-GB-SoniaNeural"), "en-GB-SoniaNeural")
 
+    def test_hindi_keeps_the_gender_of_the_voice(self):
+        for chosen, hindi in (
+            ({"gender": "female"}, "hi-IN-SwaraNeural"),
+            ({"gender": "male"}, "hi-IN-MadhurNeural"),
+            ({"gender": "neutral"}, "hi-IN-SwaraNeural"),
+            ({"gender": "female", "voice": "andrew-male"}, "hi-IN-MadhurNeural"),
+            ({"gender": "male", "old": "neerja_expressive"}, "hi-IN-SwaraNeural"),
+            ({"gender": "male", "old": "en-GB-RyanNeural"}, "hi-IN-MadhurNeural"),
+        ):
+            self.assertEqual(self.voice("Ji, मैं ठीक हूँ।", **chosen), hindi, chosen)
+
+    def test_punjabi_is_not_hindi(self):
+        self.assertEqual(self.voice("ਮੈਂ ਠੀਕ ਹਾਂ।"), "en-US-AvaMultilingualNeural")
+
 
 class SentenceTest(unittest.TestCase):
     def check(self, *sentences):

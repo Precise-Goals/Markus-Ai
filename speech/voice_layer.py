@@ -31,6 +31,8 @@ VOICE_PRESETS = {
 }
 # Emma has the pitch closest to the middle: 168 Hz. Ava has 205, Brian and Andrew about 120.
 AUTO_VOICE = {"female": "ava-female", "male": "brian-male", "neutral": "emma-female"}
+HINDI_VOICE = {"female": "hi-IN-SwaraNeural", "male": "hi-IN-MadhurNeural", "neutral": "hi-IN-SwaraNeural"}
+DEVANAGARI = re.compile("[\u0900-\u0963\u0966-\u097f]")  # not "।", which ends sentences in Punjabi and Bengali too
 OLD_NAMES = {  # for TTS_VOICE in an older .env
     "brian_multilingual": "brian-male",
     "guy_conversational": "guy-male",
@@ -81,9 +83,7 @@ def pick_voice(s: dict, text: str) -> str:
     if name == "auto":
         name = OLD_NAMES.get(DEFAULT_VOICE, DEFAULT_VOICE) or AUTO_VOICE[s["gender"]]
     voice, gender = VOICE_PRESETS.get(name, (name, s["gender"]))
-    if re.search("[\u0900-\u097f]", text):
-        voice = "hi-IN-MadhurNeural"
-    return voice
+    return HINDI_VOICE[gender] if DEVANAGARI.search(text) else voice
 
 
 def loudness(samples: np.ndarray, full: float = 0.25) -> float:
