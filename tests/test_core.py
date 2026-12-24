@@ -1,23 +1,39 @@
+import threading
 import unittest
-from unittest.mock import DEFAULT, patch
+from unittest.mock import MagicMock, patch
 
 import markus_core
 from Core.tools import Result, ToolError
 
 
+class FakeVoice:
+    """Speaks by collecting the text; can be told to wait until it is stopped."""
+
+    def __init__(self):
+        self.spoken, self.wait = [], False
+        self.started, self.stopped = threading.Event(), threading.Event()
+
+    def stream_and_play(self, pieces):
+        stopped = self.stopped
+        for piece in pieces:
+            self.spoken.append(piece)
+            self.started.set()
+            if self.wait:
+                stopped.wait(5)
+
+    def stop(self):
+        self.stopped.set()
+        self.stopped = threading.Event()
+
+
 class CoreTest(unittest.TestCase):
     def setUp(self):
-        parts = patch.multiple(markus_core, MarkusBrain=DEFAULT, MarkusVoice=DEFAULT, MarkusMemory=DEFAULT,
-                               MarkusEar=DEFAULT, safe_print=DEFAULT)
-        parts.start()
-        self.addCleanup(parts.stop)
         self.events = []
-        self.core = markus_core.MarkusCore(lambda *event: self.events.append(event))
+        self.core = markus_core.MarkusCore(lambda *event: self.events.append(event), hear=False, speak=False)
+        self.core.brain = MagicMock()
         self.core.brain.choose_tool.return_value = ("chat", "")
         self.core.brain.answer.side_effect = self.answer
-        self.core.voice.stream_and_play.side_effect = list
-        self.core._load_memory()
-        self.core._load_ear()
+        self.core.memory = MagicMock()
         self.core.memory.retrieve_context.return_value = "old talk"
 
     def answer(self, text, context="", picture=b""):
@@ -27,12 +43,12 @@ class CoreTest(unittest.TestCase):
     def kinds(self, kind):
         return [value for name, value in self.events if name == kind]
 
-    def test_a_question_is_answered_and_remembered(self):
+    def test_a_typed_question_is_answered_and_remembered(self):
         self.core.respond("  hello   you ")
         self.assertEqual(self.asked, ("hello you", "old talk", b""))
         self.assertEqual(self.events, [
             ("heard", "hello you"), ("state", "THINKING"), ("state", "SPEAKING"),
-            ("word", "Hi "), ("word", "there."), ("answer", "Hi there."),
+            ("word", "Hi "), ("word", "there."), ("answer", "Hi there."), ("state", "STANDBY"),
         ])
         self.core.memory.record_interaction_async.assert_called_once_with("hello you", "Hi there.")
 
@@ -67,13 +83,28 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(self.asked, ("what is this", "news", b""))
         self.core.memory.record_interaction_async.assert_not_called()
 
+    def test_a_new_message_interrupts_the_answer(self):
+        voice = self.core.voice = FakeVoice()
+        voice.wait = True
+        first = threading.Thread(target=self.core.respond, args=("tell me a story",), daemon=True)
+        first.start()
+        self.assertTrue(voice.started.wait(5))
+        voice.wait = False
+        self.core.respond("stop, what time is it")
+        first.join(5)
+        self.assertFalse(first.is_alive())
+        self.assertEqual(self.kinds("heard"), ["tell me a story", "stop, what time is it"])
+        self.assertEqual(self.kinds("answer"), ["Hi", "Hi there."])
+
     def test_the_microphone_rests_while_markus_answers(self):
+        self.core.ear = MagicMock()
         self.core.brain.choose_tool.side_effect = ValueError("boom")
         self.core.respond("hello")
         self.assertEqual([call[0] for call in self.core.ear.method_calls], ["pause", "resume"])
 
     def test_closing_while_loading_leaves_the_microphone_off(self):
-        with patch.object(self.core, "_load_memory", self.core.shutdown), patch.object(self.core, "_load_ear"):
+        self.core.ear = MagicMock()
+        with patch.object(self.core, "_load_memory", self.core.shutdown):
             self.core.start()
         self.core.ear.start.assert_not_called()
 

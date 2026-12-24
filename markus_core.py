@@ -3,7 +3,7 @@
 The window and the terminal both use this class and draw what on_event reports:
 
   state   STANDBY, LISTENING, THINKING or SPEAKING
-  heard   what the user said
+  heard   what the user said or typed
   word    the next piece of the answer
   level   how loud the voice (or, while listening, the microphone) is, 0 to 1
   answer  the complete answer
@@ -14,23 +14,26 @@ import time
 
 import settings
 from Core.brain_engine import MarkusBrain
-from Core.memory_vault import MarkusMemory
 from Core.tools import Result, ToolError, run
 from features.apps import chosen
 from features.greetings import greeting
-from speech.listen_layer import MarkusEar
-from speech.voice_layer import MarkusVoice
 from sysutils import safe_print
 
 
 class MarkusCore:
-    def __init__(self, on_event=lambda kind, value: None):
+    def __init__(self, on_event=lambda kind, value: None, hear=True, speak=True):
         self.on_event = on_event
+        self.hear, self.speak = hear, speak
         self.brain = MarkusBrain()
-        self.voice = MarkusVoice(on_level=lambda level: self.on_event("level", level))
-        self.memory = self.ear = None
+        self.memory = self.voice = self.ear = None
+        self._turn = threading.Lock()
+        self._waiting = []  # messages that arrived during an answer, which ends because of them
         self._state = ""
         self._closing = False
+        if speak:
+            from speech.voice_layer import MarkusVoice
+
+            self.voice = MarkusVoice(on_level=lambda level: self.on_event("level", level))
 
     # ---- starting and stopping ----------------------------------------------
 
@@ -41,10 +44,11 @@ class MarkusCore:
         for part in (*parts, threading.Thread(target=self._wake_model, daemon=True)):
             part.start()
         s = settings.load()
-        self._deliver([greeting(s, time.localtime().tm_hour)])
+        with self._turn:
+            self._deliver([greeting(s, time.localtime().tm_hour)])
         for part in parts:
             part.join()
-        if not self._closing:  # it may have been closed while loading
+        if self.ear and not self._closing:  # it may have been closed while loading
             self.ear.start()  # returns when the ear is stopped
         self._set_state("STANDBY")
 
@@ -53,9 +57,15 @@ class MarkusCore:
         self.brain.choose_tool("hello")
 
     def _load_memory(self):
+        from Core.memory_vault import MarkusMemory
+
         self.memory = MarkusMemory()
 
     def _load_ear(self):
+        if not self.hear:
+            return
+        from speech.listen_layer import MarkusEar
+
         self.ear = MarkusEar(
             on_transcript=self.respond,
             on_listening_state=lambda on: self._set_state("LISTENING" if on else "STANDBY"),
@@ -73,19 +83,28 @@ class MarkusCore:
     # ---- one exchange -------------------------------------------------------
 
     def respond(self, text: str):
-        """Answer what the user said."""
+        """Answer what the user said or typed. A new message interrupts the current answer."""
         text = " ".join(text.split())
         if not text or self._closing:
             return
-        self.ear.pause()
-        self.on_event("heard", text)
-        try:
-            self._set_state("THINKING")
-            self._answer(text)
-        except Exception as e:
-            safe_print(f"[Core Error]: {e}")
-        finally:
-            self.ear.resume()  # reports LISTENING
+        self._waiting.append(text)
+        if self.voice:
+            self.voice.stop()
+        with self._turn:
+            self._waiting.remove(text)
+            if self.ear:
+                self.ear.pause()
+            self.on_event("heard", text)
+            try:
+                self._set_state("THINKING")
+                self._answer(text)
+            except Exception as e:
+                safe_print(f"[Core Error]: {e}")
+            finally:
+                if self.ear:
+                    self.ear.resume()  # reports LISTENING
+                else:
+                    self._set_state("STANDBY")
 
     def _answer(self, text: str):
         app = chosen(text)  # the answer to "Did you mean A or B?"
@@ -99,11 +118,11 @@ class MarkusCore:
             self._deliver([result.say])
             return
         context = result.context
-        if tool == "chat":
+        if tool == "chat" and self.memory:
             context = self.memory.retrieve_context(text, top_k=2)
         said = self._deliver(self.brain.answer(text, context, picture=result.picture))
         # Only talk is remembered: the screen can show secrets, and strangers write the web.
-        if tool == "chat" and said:
+        if tool == "chat" and self.memory and said:
             self.memory.record_interaction_async(text, said)
 
     def _deliver(self, pieces) -> str:
@@ -113,11 +132,17 @@ class MarkusCore:
 
         def words():
             for piece in pieces:
+                if self._waiting or self._closing:
+                    break
                 said.append(piece)
                 self.on_event("word", piece)
                 yield piece
 
-        self.voice.stream_and_play(words())
+        if self.voice:
+            self.voice.stream_and_play(words())
+        else:
+            for _ in words():
+                pass
         answer = "".join(said).strip()
         self.on_event("answer", answer)
         return answer
