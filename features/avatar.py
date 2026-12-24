@@ -1,11 +1,20 @@
-"""The talking avatar: a live Live2D character, downloaded from its maker."""
+"""The talking avatar: a live Live2D character, downloaded from its maker and drawn off screen."""
 
+import contextlib
+import hashlib
+import io
 import json
 import os
 import re
 import shutil
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
+
+import numpy as np
+from PIL import Image
+from PyQt6.QtGui import QGuiApplication, QImage, QOffscreenSurface, QOpenGLContext
+from PyQt6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLVersionFunctionsFactory, QOpenGLVersionProfile
 
 from Core.downloads import DownloadError, fetch
 from settings import DATA_ROOT, _patiently
@@ -17,6 +26,10 @@ TERMS = ("The avatars belong to Live2D Inc. and come straight from its public sa
 NOTICE = ("This content uses sample data owned and copyrighted by Live2D Inc. The sample data are "
           "utilized in accordance with terms and conditions set by Live2D Inc. This content itself "
           "is created at the author's sole discretion.")
+
+
+class AvatarError(Exception):
+    """The avatar cannot be shown. The message is a sentence for the user."""
 
 
 class Avatar(NamedTuple):
@@ -97,3 +110,103 @@ def download(name: str, on_progress=lambda done, total: None, cancelled=lambda: 
         raise DownloadError(f"Markus cannot save {avatar.title} in {folder.parent} ({e.strerror}). Close other "
                             "programs that use this folder, then try again.") from e
     on_progress(avatar.size, avatar.size)
+
+
+@contextlib.contextmanager
+def _silence():
+    """Hide what native code prints, which sys.stdout never sees."""
+    saved = []
+    with open(os.devnull, "w") as nowhere, contextlib.redirect_stdout(io.StringIO()):
+        for stream in (1, 2):
+            with contextlib.suppress(OSError):  # a window without a console has no such stream
+                saved.append((os.dup(stream), stream))
+                os.dup2(nowhere.fileno(), stream)
+        try:
+            yield
+        finally:
+            for copy, stream in saved:
+                os.dup2(copy, stream)
+                os.close(copy)
+
+
+@lru_cache(maxsize=1)
+def _opengl() -> tuple:
+    """Live2D and the OpenGL context it draws with. It supports only one, so all avatars share it."""
+    if QGuiApplication.instance() is None:
+        raise AvatarError("The avatar can only be drawn while the program's window system is running.")
+    with _silence():
+        import live2d
+        live2d.enableLog(False)
+    context, surface, version = QOpenGLContext(), QOffscreenSurface(), QOpenGLVersionProfile()
+    version.setVersion(2, 0)
+    try:
+        if not context.create():
+            raise RuntimeError("no context")
+        surface.setFormat(context.format())
+        surface.create()
+        if not context.makeCurrent(surface):
+            raise RuntimeError("no surface")
+        gl = QOpenGLVersionFunctionsFactory.get(version, context)
+        if gl is None:
+            raise RuntimeError("older than OpenGL 2.0")
+        live2d.init()
+        live2d.glInit()
+    except (RuntimeError, TypeError) as e:
+        raise AvatarError("Markus cannot draw the avatar because OpenGL did not start. "
+                          "Update the graphics driver, then restart Markus.") from e
+    return live2d, context, surface, gl
+
+
+class AvatarRenderer:
+    """A live avatar, drawn off screen.
+
+    Create, use and close every renderer in the same thread, while a QGuiApplication exists."""
+
+    def __init__(self, name: str, size: int):
+        avatar = AVATARS[name]
+        folder = DATA_ROOT / "avatars" / name
+        if not installed(name):
+            raise AvatarError(f"{avatar.title} is not downloaded yet. Download the avatar first.")
+        damaged = f"{avatar.title}'s files are damaged. Download the avatar again."
+        try:
+            for file in _files(_manifest(folder, name)):
+                if file.endswith(".moc3") and hashlib.sha256((folder / file).read_bytes()).hexdigest() != avatar.moc:
+                    raise ValueError("changed model")
+                if file.endswith(".png"):
+                    with Image.open(folder / file) as texture:
+                        texture.verify()
+        except (OSError, ValueError, SyntaxError) as e:  # Pillow reports a broken PNG as a SyntaxError
+            raise AvatarError(damaged) from e
+        self._live2d, self._context, self._surface, self._gl = _opengl()
+        self._context.makeCurrent(self._surface)
+        self._size = size
+        self._canvas = QOpenGLFramebufferObject(size, size, QOpenGLFramebufferObject.Attachment.CombinedDepthStencil)
+        self._model = self._live2d.Model()
+        try:
+            self._model.LoadModelJson(str(_manifest(folder, name)))
+            self._model.Resize(size, size)
+        except (ValueError, RuntimeError) as e:
+            self.close()
+            raise AvatarError(damaged) from e
+
+    def frame(self) -> np.ndarray:
+        """The picture as (size, size, 4) bytes: red, green, blue and opacity."""
+        return self._draw()
+
+    def _draw(self) -> np.ndarray:
+        self._context.makeCurrent(self._surface)
+        self._canvas.bind()
+        self._gl.glViewport(0, 0, self._size, self._size)
+        self._live2d.clearBuffer(0, 0, 0, 0)
+        self._model.Draw()
+        picture = self._canvas.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+        pixels = picture.constBits()
+        pixels.setsize(picture.sizeInBytes())
+        return np.frombuffer(pixels, np.uint8).reshape(self._size, self._size, 4).copy()
+
+    def close(self) -> None:
+        """Free the memory. The renderer cannot be used afterwards."""
+        if self._model:
+            self._context.makeCurrent(self._surface)
+            self._model.DestroyRenderer()
+            self._model = self._canvas = None

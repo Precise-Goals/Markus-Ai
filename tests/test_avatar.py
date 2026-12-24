@@ -1,14 +1,17 @@
 import json
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import settings
 from Core.downloads import DownloadError
 from features import avatar
-from features.avatar import AVATARS
+from features.avatar import AVATARS, AvatarError, AvatarRenderer
 from tests import DATA
 
 LIST = {"FileReferences": {
@@ -101,3 +104,39 @@ class DownloadTest(unittest.TestCase):
         with self.assertRaisesRegex(DownloadError, "arrived damaged"):
             avatar.download("ren")
         self.assertFalse(avatar.installed("ren"))
+
+
+class FailureTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(dir=DATA))
+        patcher = patch.object(avatar, "DATA_ROOT", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_an_avatar_that_is_not_there(self):
+        with self.assertRaisesRegex(AvatarError, "Ren is not downloaded yet"):
+            AvatarRenderer("ren", 100)
+
+    def test_a_damaged_model_never_reaches_the_renderer(self):
+        for file in FILES:
+            path = self.root / "avatars" / "ren" / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(LIST) if file == "Ren.model3.json" else "damaged")
+        with patch.object(avatar, "_opengl") as opengl, self.assertRaisesRegex(AvatarError, "files are damaged"):
+            AvatarRenderer("ren", 100)
+        opengl.assert_not_called()
+
+    def test_no_opengl(self):
+        with patch.object(avatar, "QGuiApplication"), patch.object(avatar, "QOffscreenSurface"), \
+                patch.object(avatar, "QOpenGLContext") as context, patch.dict(sys.modules, live2d=Mock()):
+            context.return_value.create.return_value = False
+            with self.assertRaisesRegex(AvatarError, "OpenGL did not start"):
+                avatar._opengl()
+
+    def test_nothing_is_printed(self):
+        code = ("import os, features.avatar as a\n"
+                "with a._silence(): os.write(1, b'native'); os.write(2, b'log'); import live2d; print('banner')\n"
+                "os.write(1, b'after')")
+        done = subprocess.run([sys.executable, "-W", "ignore", "-c", code], capture_output=True, timeout=60,
+                              env={**os.environ, "PYTHONPATH": os.getcwd()})
+        self.assertEqual((done.stdout, done.stderr), (b"after", b""))
