@@ -3,6 +3,18 @@
 import re
 from typing import NamedTuple
 
+from features import apps
+
+
+class ToolError(Exception):
+    """The tool could not do it. The message is one plain sentence to speak."""
+
+
+class Result(NamedTuple):
+    say: str = ""  # to speak as it is
+    context: str = ""  # facts the model answers from
+    picture: bytes = b""  # a JPEG for a model that can see
+
 
 class Tool(NamedTuple):
     use: str  # when to choose it, for the model
@@ -69,3 +81,17 @@ def read_choice(line: str) -> tuple:
     if name not in TOOLS or bool(argument) != bool(TOOLS[name].argument):
         return "chat", ""
     return name, argument or ""
+
+
+def run(name: str, argument: str) -> Result:
+    """Do what the model chose. For "chat" the result is empty: the model just answers.
+
+    The argument comes from a model, so it is only ever a name to look up or a text to search for."""
+    if name == "chat":
+        return Result()
+    try:
+        if name == "open_app":
+            return Result(say=apps.open_app(argument))
+    except apps.AppError as problem:
+        raise ToolError(str(problem)) from None
+    raise ToolError("I can't do that yet.")

@@ -1,8 +1,12 @@
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from Core.tools import CHOICE, EXAMPLES, INSTRUCTIONS, TOOLS, read_choice
+import settings
+from Core.tools import CHOICE, EXAMPLES, INSTRUCTIONS, TOOLS, Result, ToolError, read_choice, run
+from features import apps
+from tests.test_apps import start_menu
 
 
 class ChoiceTest(unittest.TestCase):
@@ -30,3 +34,30 @@ class PhrasesTest(unittest.TestCase):
         self.assertFalse(set(said) & {text for text, _ in EXAMPLES}, "a phrase is also an example")
         for group in phrases.values():
             self.assertEqual({name for _, name in group}, set(TOOLS))
+
+
+class RunTest(unittest.TestCase):
+    def setUp(self):
+        settings.SETTINGS_FILE.unlink(missing_ok=True)
+
+    def test_talk_needs_no_tool(self):
+        self.assertEqual(run("chat", ""), Result())
+
+    def test_an_unknown_tool_says_so(self):
+        for name in ("delete_files", "", "run"):
+            with self.assertRaisesRegex(ToolError, "I can't do that yet"):
+                run(name, "C:\\")
+
+    def test_opens_an_app(self):
+        apps._start_apps = None
+        with start_menu({"Spotify": "Spotify.App", "Git Bash": "Bash", "Git GUI": "Gui"}), \
+                patch("subprocess.Popen") as popen, patch("os.startfile") as startfile, \
+                patch.object(apps, "_is_gone", return_value=False):
+            self.assertEqual(run("open_app", "git"), Result(say="Did you mean Git Bash or Git GUI?"))
+            for name in ("telegram", "C:\\Windows\\System32\\cmd.exe"):
+                with self.assertRaisesRegex(ToolError, "I couldn't find an app called"):
+                    run("open_app", name)
+            popen.assert_not_called()
+            self.assertEqual(run("open_app", "spotify"), Result(say="Opening Spotify."))
+            popen.assert_called_once_with([apps.EXPLORER, "shell:AppsFolder\\Spotify.App"])
+            startfile.assert_not_called()
