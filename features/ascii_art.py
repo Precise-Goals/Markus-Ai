@@ -1,0 +1,73 @@
+"""Draws a picture with keyboard characters, the way manga uses ink: dark things get the most."""
+
+from functools import lru_cache
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+
+WIDE, HIGH = 4, 8  # pixels of the picture that each character stands for
+CODES = np.array(sorted(b" .'`,:;-_~\"/\\|()<>!=*coxwmHMW#%@"), np.uint8)  # strokes for lines, round ones for areas
+
+
+@lru_cache(maxsize=4)
+def _glyphs(height: int) -> np.ndarray:
+    """A picture of every printable character: (95, height, height / 2), 0 is empty and 1 is ink."""
+    big = height * 4
+    for file in ("consola.ttf", "cour.ttf"):  # Consolas and Courier New come with Windows
+        try:
+            font = ImageFont.truetype(file, big)
+            font = font.font_variant(size=big * big / 2 / font.getlength("M"))  # as wide as half its height
+            break
+        except OSError:
+            font = ImageFont.load_default(big * 0.8)
+    pictures = []
+    for code in range(32, 127):
+        picture = Image.new("L", (big // 2, big))
+        ImageDraw.Draw(picture).text((big // 4, big // 2), chr(code), 255, font, "mm")
+        pictures.append(np.asarray(picture.resize((height // 2, height), Image.Resampling.BOX), np.float32) / 255)
+    return np.array(pictures)
+
+
+@lru_cache(maxsize=1)
+def _shapes() -> tuple[np.ndarray, np.ndarray]:
+    """For each of CODES: how much ink it has, 0 to 1, and how that is spread over its pixels."""
+    glyphs = [Image.fromarray((glyph * 255).astype(np.uint8)) for glyph in _glyphs(HIGH)[CODES - 32]]
+    soft = [np.asarray(glyph.filter(ImageFilter.GaussianBlur(0.8)), np.float32).ravel() for glyph in glyphs]
+    ink = np.mean(soft, 1, keepdims=True)
+    return ink / ink.max(), (soft - ink) / ink.max()
+
+
+def _nearby(dark: Image.Image, seen: Image.Image, reach: float) -> np.ndarray:
+    """How dark the visible surroundings of each pixel are, 0 to 1."""
+    size, blur = dark.size, ImageFilter.BoxBlur(reach / 4)
+    dark, seen = dark.reduce(4), seen.reduce(4)  # it is blurred anyway, and this is much faster
+    around = np.asarray(ImageChops.multiply(dark, seen).filter(blur), np.float32)
+    around = around / np.maximum(np.asarray(seen.filter(blur), np.float32), 12)
+    return np.asarray(Image.fromarray(around).resize(size, Image.Resampling.BILINEAR))
+
+
+def to_ascii(rgba: np.ndarray, rows: int, previous: np.ndarray | None = None) -> np.ndarray:
+    """Character codes (rows, 2 * rows) for a square picture.
+
+    Pass the codes of the last frame as previous, so characters do not flicker."""
+    columns = 2 * rows
+    smooth = Image.Resampling.BOX if len(rgba) > rows * HIGH else Image.Resampling.BILINEAR
+    picture = Image.fromarray(rgba).resize((columns * WIDE, rows * HIGH), smooth)
+    light, seen = picture.convert("L"), picture.getchannel("A")
+    # Use the full range of ink between the darkest and the lightest 3 percent of what is visible.
+    share = np.cumsum(light.histogram(seen.point([0] * 128 + [255] * 128)))
+    low, top = np.searchsorted(share, share[-1] * np.array([0.03, 0.97]))
+    dark = light.point([round(255 * min(max((top - v) / max(top - low, 25), 0), 1)) for v in range(256)])
+    tone, opacity = np.asarray(dark, np.float32) / 255, np.asarray(seen, np.float32) / 255
+    # Large dark areas get about half the ink, which leaves room for the lines inside them, such as hair.
+    line = 2 * (tone - _nearby(dark, seen, 4.4))
+    ink = np.clip(0.47 * tone + line, 0, 1) * opacity
+
+    # Choose the character with the right amount of ink first of all, then with the most similar shape.
+    cells = ink.reshape(rows, HIGH, columns, WIDE).transpose(0, 2, 1, 3).reshape(rows * columns, -1)
+    amount = cells.mean(1, keepdims=True)
+    much, spread = _shapes()
+    error = 3 * HIGH * WIDE * (amount - much.T) ** 2 + (spread**2).sum(1) - 2 * (cells - amount) @ spread.T
+    if previous is not None and previous.shape == (rows, columns):
+        error[np.arange(len(error)), np.searchsorted(CODES, previous.ravel())] -= 1
+    return CODES[error.argmin(1)].reshape(rows, columns)

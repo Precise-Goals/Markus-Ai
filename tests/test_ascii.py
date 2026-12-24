@@ -1,0 +1,75 @@
+import unittest
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from features.ascii_art import to_ascii
+
+
+def face(mouth=0, eyes=True):
+    """A drawn face: dark hair with a darker strand, skin, blue eyes and a red mouth that is open by some pixels."""
+    picture = Image.new("RGBA", (512, 512))
+    draw = ImageDraw.Draw(picture)
+    draw.ellipse((90, 30, 420, 420), (110, 100, 120))
+    draw.line((255, 35, 255, 150), (40, 30, 50), 5)
+    draw.ellipse((140, 150, 370, 460), (253, 240, 230))
+    for x in (200, 310):
+        if eyes:
+            draw.ellipse((x - 24, 250, x + 24, 305), (30, 80, 160))
+        else:
+            draw.line((x - 26, 280, x + 26, 280), (70, 30, 30), 4)
+    draw.line((225, 390, 285, 390), (90, 40, 40), 3)
+    if mouth:
+        draw.ellipse((220, 385, 290, 385 + mouth), (200, 90, 90))
+    return np.array(picture)
+
+
+def part(codes, box):
+    """The characters inside a box given in pixels of the drawn face."""
+    left, top, right, bottom = (np.array(box) * len(codes) / 512 * (2, 1, 2, 1)).round().astype(int)
+    return codes[top:bottom, left:right]
+
+
+def ink(codes):
+    """How many characters are heavy ones."""
+    return np.isin(codes, list(b"coxwmHMW#%@*")).sum()
+
+
+MOUTH, EYE, HAIR, STRAND, SKIN = ((215, 375, 295, 440), (170, 245, 230, 310), (180, 80, 240, 140), (245, 80, 265, 140),
+                                  (210, 320, 300, 370))
+ROWS = (20, 24, 30, 46)
+
+
+class AsciiTest(unittest.TestCase):
+    def codes(self, *picture, rows=24, **last):
+        return to_ascii(face(*picture), rows, **last)
+
+    def test_only_printable_characters_in_the_right_shape(self):
+        for rows in (1, 2, *ROWS):
+            codes = self.codes(rows=rows)
+            self.assertEqual((codes.shape, codes.dtype), ((rows, 2 * rows), np.uint8))
+            self.assertTrue(((codes >= 32) & (codes < 127)).all())
+
+    def test_ink_goes_to_dark_things(self):
+        for rows in ROWS:
+            codes = self.codes(rows=rows)
+            self.assertTrue((part(codes, SKIN) == 32).all())
+            self.assertTrue((part(codes, HAIR) != 32).all())
+            self.assertTrue((part(codes, (0, 0, 60, 512)) == 32).all())
+
+    def test_an_empty_picture(self):
+        self.assertTrue((to_ascii(np.zeros((64, 64, 4), np.uint8), 20) == 32).all())
+
+    def test_characters_stay_when_the_picture_barely_changes(self):
+        random, picture = np.random.default_rng(1), face(20)
+        last = to_ascii(picture, 30)
+        for _ in range(5):
+            noise = np.clip(picture[..., :3] + random.integers(-1, 2, (512, 512, 1)), 0, 255).astype(np.uint8)
+            codes = to_ascii(np.dstack((noise, picture[..., 3])), 30, last)
+            self.assertTrue((codes == last).all())
+
+    def test_a_kept_frame_does_not_hide_a_change(self):
+        shut, wide = self.codes(), self.codes(50)
+        self.assertGreater(ink(part(self.codes(50, previous=shut), MOUTH)), ink(part(shut, MOUTH)))
+        self.assertEqual(ink(part(self.codes(previous=wide), MOUTH)), ink(part(shut, MOUTH)))
+        self.assertTrue((self.codes(rows=20, previous=shut) == self.codes(rows=20)).all())
