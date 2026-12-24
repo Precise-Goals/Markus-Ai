@@ -46,8 +46,8 @@ def _nearby(dark: Image.Image, seen: Image.Image, reach: float) -> np.ndarray:
     return np.asarray(Image.fromarray(around).resize(size, Image.Resampling.BILINEAR))
 
 
-def to_ascii(rgba: np.ndarray, rows: int, previous: np.ndarray | None = None) -> np.ndarray:
-    """Character codes (rows, 2 * rows) for a square picture.
+def to_ascii(rgba: np.ndarray, rows: int, previous: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Character codes (rows, 2 * rows) and their colors (rows, 2 * rows, 3) for a square picture.
 
     Pass the codes of the last frame as previous, so characters do not flicker."""
     columns = 2 * rows
@@ -75,4 +75,14 @@ def to_ascii(rgba: np.ndarray, rows: int, previous: np.ndarray | None = None) ->
     error = 3 * HIGH * WIDE * (amount - much.T) ** 2 + (spread**2).sum(1) - 2 * (cells - amount) @ spread.T
     if previous is not None and previous.shape == (rows, columns):
         error[np.arange(len(error)), np.searchsorted(CODES, previous.ravel())] -= 1
-    return CODES[error.argmin(1)].reshape(rows, columns)
+    codes = CODES[error.argmin(1)].reshape(rows, columns)
+
+    def cell(pixels):
+        return pixels.reshape(rows, HIGH // 2, columns, WIDE // 2, -1).sum(3).sum(1)
+    half = np.s_[::2, ::2]  # a quarter of the pixels is enough for the colors
+    weight = (opacity * (0.05 + ink**2))[half][..., None]
+    colors = cell(np.asarray(picture)[half][..., :3] * weight) / (cell(weight) + 1e-6)
+    # Dark colors must show on a dark screen. Lines shine brightest, so the face stands out from the hair.
+    peak = np.maximum(colors.max(2, keepdims=True), 5)
+    shine, force = np.maximum(peak, 140), np.minimum(cell((strong * opacity)[half]) / (HIGH * WIDE / 4) * 2.5, 1)
+    return codes, (colors / peak * (shine + (255 - shine) * force)).astype(np.uint8)

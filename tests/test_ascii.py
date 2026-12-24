@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 from PIL import Image, ImageDraw
 
+import settings
 from features.ascii_art import to_ascii
 
 
@@ -42,7 +43,7 @@ ROWS = (20, 24, 30, 46)
 
 class AsciiTest(unittest.TestCase):
     def codes(self, *picture, rows=24, **last):
-        return to_ascii(face(*picture), rows, **last)
+        return to_ascii(face(*picture), rows, **last)[0]
 
     def test_only_printable_characters_in_the_right_shape(self):
         for rows in (1, 2, *ROWS):
@@ -63,14 +64,14 @@ class AsciiTest(unittest.TestCase):
             self.assertFalse(set(part(codes, STRAND).ravel()) <= set(part(codes, HAIR).ravel()))
 
     def test_an_empty_picture(self):
-        self.assertTrue((to_ascii(np.zeros((64, 64, 4), np.uint8), 20) == 32).all())
+        self.assertTrue((to_ascii(np.zeros((64, 64, 4), np.uint8), 20)[0] == 32).all())
 
     def test_characters_stay_when_the_picture_barely_changes(self):
         random, picture = np.random.default_rng(1), face(20)
-        last = to_ascii(picture, 30)
+        last = to_ascii(picture, 30)[0]
         for _ in range(5):
             noise = np.clip(picture[..., :3] + random.integers(-1, 2, (512, 512, 1)), 0, 255).astype(np.uint8)
-            codes = to_ascii(np.dstack((noise, picture[..., 3])), 30, last)
+            codes = to_ascii(np.dstack((noise, picture[..., 3])), 30, last)[0]
             self.assertTrue((codes == last).all())
 
     def test_a_kept_frame_does_not_hide_a_change(self):
@@ -92,4 +93,17 @@ class AsciiTest(unittest.TestCase):
     def test_a_mouth_as_bright_as_the_skin(self):
         picture = np.full((512, 512, 4), (200, 180, 170, 255), np.uint8)
         picture[230:280, 210:300, :3] = 255, 160, 119  # the same brightness, by the usual formula
-        self.assertGreater(ink(to_ascii(picture, 24)[11:13, 20:28]), 10)
+        self.assertGreater(ink(to_ascii(picture, 24)[0][11:13, 20:28]), 10)
+
+    def test_colors_come_from_the_picture(self):
+        codes, colors = to_ascii(face(50), 30)
+        self.assertEqual((colors.shape, colors.dtype), ((30, 60, 3), np.uint8))
+        red, green, blue = colors[24, 29].tolist()  # the mouth
+        self.assertGreater(red, green + 60)
+        self.assertGreater(red, blue + 60)
+        red, green, blue = colors[16, 23].tolist()  # an eye
+        self.assertGreater(blue, red + 60)
+        self.assertGreaterEqual(colors[codes != 32].max(1).min(), 120)  # readable on a dark screen
+
+    def test_the_setting(self):
+        self.assertEqual(settings.SETTINGS["ascii_color"].choices, ("full", "mono", "none"))
