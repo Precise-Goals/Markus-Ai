@@ -114,7 +114,10 @@ def install(component: Component, on_progress=lambda done, total: None, cancelle
     """Download one component and put it where Markus looks for it."""
     _, _, url, size, sha256, dest, zipped, _ = component
     if not zipped:
-        return fetch(url, dest, size, sha256, on_progress, cancelled)
+        fetch(url, dest, size, sha256, on_progress, cancelled)
+        if dest.suffix == ".gguf":
+            _forget_lost_choice("vision_model" if component.vision else "chat_model")
+        return
     archive = dest.with_name(dest.name + ".zip")
 
     def wait():
@@ -127,6 +130,15 @@ def install(component: Component, on_progress=lambda done, total: None, cancelle
             unzip(archive, dest, sha256)
             _check_engine(dest)
             archive.unlink()
+
+
+def _forget_lost_choice(key: str):
+    """Without a choice the best installed model is used, so one that is gone or cannot see must not stay chosen."""
+    chosen = settings.load()[key]
+    model = find_models().get(chosen)
+    if chosen and not (model and (model.mmproj or key == "chat_model")):
+        with _explained(settings.DATA_ROOT):
+            settings.update(**{key: ""})
 
 
 def _unpacked(component: Component) -> bool:

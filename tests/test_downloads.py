@@ -540,3 +540,26 @@ class ComponentsTest(DownloadsTest):
         self.add("own/mmproj-look-f16.gguf")
         settings.update(chat_model="look-q4")
         self.assertEqual(self.names(vision=True), ["llama.cpp"])
+
+    def test_a_new_model_replaces_a_choice_that_is_gone(self):
+        self.add("blind.gguf")
+        for lost in ("deleted", "blind"):
+            settings.update(chat_model="deleted", vision_model=lost)
+            for component in self.components.values():
+                install(component)
+            self.assertEqual(settings.load()["chat_model"], "")
+            self.assertEqual(llama_server.pick("vision"), STANDARD_CHAT[0])
+
+    def test_a_new_model_does_not_replace_a_choice_that_works(self):
+        self.add("own/mine.gguf")
+        self.add("own/mmproj-mine.gguf")
+        settings.update(chat_model="mine", vision_model="mine")
+        for component in self.components.values():
+            install(component)
+        self.assertEqual((llama_server.pick("chat"), llama_server.pick("vision")), ("mine", "mine"))
+
+    def test_settings_that_cannot_be_saved(self):
+        settings.update(chat_model="deleted")
+        with patch.object(settings, "update", side_effect=PermissionError(13, "Access is denied")):
+            with self.assertRaisesRegex(DownloadError, "cannot write to .*Access is denied"):
+                install(self.components["gemma-4-e2b"])
