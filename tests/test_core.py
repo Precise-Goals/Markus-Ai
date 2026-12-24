@@ -1,16 +1,20 @@
 import threading
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
 import markus_core
+import settings
+from Core.llama_server import EngineError
 from Core.tools import Result, ToolError
+from speech.voice_layer import VoiceError
 
 
 class FakeVoice:
-    """Speaks by collecting the text; can be told to wait until it is stopped."""
+    """Speaks by collecting the text; can be told to fail, or to wait until it is stopped."""
 
     def __init__(self):
-        self.spoken, self.wait = [], False
+        self.spoken, self.fail, self.wait = [], False, False
         self.started, self.stopped = threading.Event(), threading.Event()
 
     def stream_and_play(self, pieces):
@@ -20,6 +24,8 @@ class FakeVoice:
             self.started.set()
             if self.wait:
                 stopped.wait(5)
+        if self.fail:
+            raise VoiceError("I can't speak right now.")
 
     def stop(self):
         self.stopped.set()
@@ -115,6 +121,55 @@ class CoreTest(unittest.TestCase):
         self.core.brain.choose_tool.side_effect = ValueError("boom")
         self.core.respond("hello")
         self.assertEqual([call[0] for call in self.core.ear.method_calls], ["pause", "resume"])
+        self.assertEqual(self.kinds("error"), ["Something went wrong: boom"])
+
+    def test_an_engine_problem_is_shown_and_spoken(self):
+        voice = self.core.voice = FakeVoice()
+        self.core.brain.choose_tool.side_effect = EngineError("The AI engine stopped.")
+        self.core.respond("hello")
+        self.assertEqual(self.kinds("error"), ["The AI engine stopped."])
+        self.assertEqual(self.kinds("mood"), ["sad"])
+        self.assertEqual(voice.spoken, ["The AI engine stopped."])
+        self.core.brain.choose_tool.side_effect = None
+        self.core.respond("hello")
+        self.assertEqual(self.kinds("answer"), ["Hi there."])
+
+    def test_the_answer_still_appears_when_the_voice_fails(self):
+        self.core.voice = FakeVoice()
+        self.core.voice.fail = True
+        self.core.respond("hello")
+        self.assertEqual(self.kinds("answer"), ["Hi there."])
+        self.assertEqual(self.kinds("error"), ["I can't speak right now."])
+
+    def test_a_start_with_everything_broken_still_answers(self):
+        self.core.hear = True
+        self.core.brain.choose_tool.side_effect = EngineError("No engine.")
+        with patch.object(settings, "problem", return_value="The settings file is damaged."), \
+                patch("Core.memory_vault.MarkusMemory", side_effect=OSError("disk")), \
+                patch("speech.listen_layer.MarkusEar", side_effect=OSError("no device")):
+            self.core.start()
+            while len(self.kinds("error")) < 4:  # the model loads beside the greeting
+                time.sleep(0.01)
+        self.core.brain.choose_tool.side_effect = None
+        self.assertCountEqual(self.kinds("error"), [
+            "No engine.", "The settings file is damaged.", "I can't open my memory of past conversations (disk).",
+            "I can't hear you (no device). You can still type to me.",
+        ])
+        self.core.respond("hello")
+        self.assertEqual(self.kinds("answer")[-1], "Hi there.")
+
+    def test_problems_of_the_microphone_arrive(self):
+        self.core.hear = True
+        with patch("speech.listen_layer.ConversationalSTT") as stt:
+            self.core._load_ear()
+        stt.call_args.kwargs["on_problem"]("The microphone is gone.")
+        self.assertEqual(self.kinds("error"), ["The microphone is gone."])
+
+    def test_closing_is_quiet(self):
+        self.core.brain.choose_tool.side_effect = lambda text: self.core.shutdown() or 1 / 0
+        self.core.respond("hello")
+        self.assertEqual(self.kinds("error"), [])
+        self.core.brain.close.assert_called_once()
 
     def test_closing_while_loading_leaves_the_microphone_off(self):
         self.core.ear = MagicMock()

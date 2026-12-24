@@ -656,7 +656,7 @@ class AgentRuntimeWorker(QThread):
                 self.core_ready.emit()
         elif kind == "heard":
             self.speech_heard.emit(value)
-        elif kind == "answer":
+        elif kind in ("answer", "error"):
             self.agent_speaking.emit(value)
 
     def stop(self):

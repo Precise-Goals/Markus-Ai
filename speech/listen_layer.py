@@ -25,6 +25,7 @@ from config import (
     VAD_SPEECH_START,
 )
 from speech.speech_to_text import ConversationalSTT
+from sysutils import safe_print
 
 
 class MarkusEar:
@@ -39,6 +40,7 @@ class MarkusEar:
         on_transcript: Optional[Callable[[str], None]] = None,
         on_listening_state: Optional[Callable[[bool], None]] = None,
         on_level: Callable[[float], None] = lambda level: None,
+        on_problem: Callable[[str], None] = safe_print,
     ):
         self.on_transcript = on_transcript
         self.on_listening_state = on_listening_state
@@ -49,6 +51,7 @@ class MarkusEar:
             on_heard=self._handle_heard,
             on_sleep=self._handle_sleep,
             on_level=on_level,
+            on_problem=on_problem,
         )
 
     def _handle_listening(self):

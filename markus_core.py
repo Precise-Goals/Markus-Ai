@@ -8,17 +8,19 @@ The window and the terminal both use this class and draw what on_event reports:
   word    the next piece of the answer
   level   how loud the voice (or, while listening, the microphone) is, 0 to 1
   answer  the complete answer
+  error   one sentence about something that went wrong
 """
 
 import threading
 import time
+from contextlib import suppress
 
 import settings
 from Core.brain_engine import MarkusBrain
+from Core.llama_server import EngineError
 from Core.tools import Result, ToolError, run
 from features.apps import chosen
 from features.greetings import greeting
-from sysutils import safe_print
 
 
 class MarkusCore:
@@ -41,6 +43,8 @@ class MarkusCore:
     def start(self):
         """Load everything, say hello, then listen until shutdown() is called."""
         self._set_state("STANDBY")
+        if settings.problem():
+            self._error(settings.problem())
         parts = [threading.Thread(target=part, daemon=True) for part in (self._load_memory, self._load_ear)]
         for part in (*parts, threading.Thread(target=self._wake_model, daemon=True)):
             part.start()
@@ -50,28 +54,44 @@ class MarkusCore:
         for part in parts:
             part.join()
         if self.ear and not self._closing:  # it may have been closed while loading
-            self.ear.start()  # returns when the ear is stopped
+            try:
+                self.ear.start()  # returns when the ear is stopped
+            except Exception as e:
+                self.ear = None  # else it would seem to listen after the next answer
+                self._error(f"I can't use the microphone ({e}). You can still type to me.")
         self._set_state("STANDBY")
 
     def _wake_model(self):
         """Load the model and let it read the list of tools during the greeting. The first answer needs both."""
-        self.brain.choose_tool("hello")
+        try:
+            self.brain.choose_tool("hello")
+        except EngineError as e:
+            self._error(e)
 
     def _load_memory(self):
-        from Core.memory_vault import MarkusMemory
+        try:
+            from Core.memory_vault import MarkusMemory
 
-        self.memory = MarkusMemory()
+            self.memory = MarkusMemory()
+            if self.memory.problem:
+                self._error(self.memory.problem)
+        except Exception as e:
+            self._error(f"I can't open my memory of past conversations ({e}).")
 
     def _load_ear(self):
         if not self.hear:
             return
-        from speech.listen_layer import MarkusEar
+        try:
+            from speech.listen_layer import MarkusEar
 
-        self.ear = MarkusEar(
-            on_transcript=self.respond,
-            on_listening_state=lambda on: self._set_state("LISTENING" if on else "STANDBY"),
-            on_level=lambda level: self._state == "LISTENING" and self.on_event("level", level),
-        )
+            self.ear = MarkusEar(
+                on_transcript=self.respond,
+                on_listening_state=lambda on: self._set_state("LISTENING" if on else "STANDBY"),
+                on_level=lambda level: self._state == "LISTENING" and self.on_event("level", level),
+                on_problem=self._error,
+            )
+        except Exception as e:
+            self._error(f"I can't hear you ({e}). You can still type to me.")
 
     def shutdown(self):
         """Stop talking and listening, and free the graphics memory."""
@@ -99,8 +119,10 @@ class MarkusCore:
             try:
                 self._set_state("THINKING")
                 self._answer(text)
+            except EngineError as e:
+                self._error(e, aloud=True)
             except Exception as e:
-                safe_print(f"[Core Error]: {e}")
+                self._error(f"Something went wrong: {e}")
             finally:
                 if self.ear:
                     self.ear.resume()  # reports LISTENING
@@ -145,7 +167,12 @@ class MarkusCore:
                 yield piece
 
         if self.voice:
-            self.voice.stream_and_play(words())
+            from speech.voice_layer import VoiceError
+
+            try:
+                self.voice.stream_and_play(words())
+            except VoiceError as e:  # the text was still shown in full
+                self._error(e)
         else:
             for _ in words():
                 pass
@@ -164,3 +191,12 @@ class MarkusCore:
         if state != self._state:
             self._state = state
             self.on_event("state", state)
+
+    def _error(self, problem, aloud=False):
+        if self._closing:  # a cut-off answer is expected while closing
+            return
+        self.on_event("mood", "sad")
+        self.on_event("error", str(problem))
+        if aloud and self.voice:  # the user may not be looking
+            with suppress(Exception):
+                self.voice.stream_and_play([str(problem)])

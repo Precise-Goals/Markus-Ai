@@ -179,7 +179,7 @@ if __name__ == "__main__":
     from markus_core import MarkusCore
 
     def show(kind, value):
-        if kind in ("heard", "answer"):
+        if kind in ("heard", "answer", "error"):
             safe_print(f"{'You' if kind == 'heard' else 'Markus'}: {value}")
 
     adopt_old_data()
