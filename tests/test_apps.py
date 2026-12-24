@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from features import apps
-from features.apps import App, AppError, find, list_apps, open_app
+from features.apps import App, AppError, chosen, find, list_apps, open_app
 
 SYSTEM = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}"
 START_MENU = {
@@ -172,7 +172,20 @@ class FindTest(AppsTest):
 
 
 class OpenTest(AppsTest):
-    MENU = {**START_MENU, "Peak Lyrics": r"D:\Games\Peak Lyrics\PeakLyrics.exe"}
+    MENU = {
+        **START_MENU,
+        "Peak Lyrics": r"D:\Games\Peak Lyrics\PeakLyrics.exe",
+        "Microsoft Excel 2024": "Excel.2024",
+        "Excel Help": "Excel.Help",
+        "VLC media player": "VideoLAN.VLC",
+        "VLC media player skinned": "VideoLAN.Skinned",
+        "Visual Studio 2026": "VisualStudio.2026",
+        "Visual Studio Code": "Microsoft.VisualStudioCode",
+        "Git Bash": "Git.Bash",
+        "Git CMD": "Git.CMD",
+        "Git GUI": "Git.GUI",
+        **{f"Test Tool {letter}": f"Test.{letter}" for letter in "ABCD"},
+    }
 
     def setUp(self):
         super().setUp()
@@ -236,3 +249,46 @@ class OpenTest(AppsTest):
         self.popen.side_effect = PermissionError(13, "Access is denied")
         with self.assertRaisesRegex(AppError, "could not open Google Chrome. Access is denied"):
             open_app("chrome")
+
+    def test_asks_when_two_apps_fit(self):
+        for said, question in (
+            ("visual studio", "Did you mean Visual Studio 2026 or Visual Studio Code?"),
+            ("git kholo", "Did you mean Git Bash, Git CMD or Git GUI?"),
+            ("test tool", "I found 4 apps like that. Please say more of the name."),
+        ):
+            self.assertEqual(open_app(said), question)
+        self.assert_nothing_started()
+
+    def test_does_not_ask_about_helpers(self):
+        self.assertEqual(open_app("excel"), "Opening Microsoft Excel 2024.")
+        self.assertEqual(open_app("excel help"), "Opening Excel Help.")
+        self.assertEqual(open_app("vlc"), "Opening VLC media player.")
+        self.assertEqual(open_app("vlc skinned"), "Opening VLC media player skinned.")
+
+    def replies(self, names, question="git"):
+        for reply, name in names.items():
+            with self.subTest(reply):
+                open_app(question)
+                self.assertEqual(chosen(reply), name)
+                self.assertEqual(chosen(reply), "", "the offer is only for one sentence")
+
+    def test_a_reply_picks_by_name(self):
+        self.replies({"Git Bash": "Git Bash", "bash kholo": "Git Bash", "I mean the GUI one": "Git GUI",
+                    "git bush": "Git Bash", "haan git cmd": "Git CMD"})
+        self.replies({"tool c": "Test Tool C", "the first one": ""}, question="test tool")
+
+    def test_a_reply_picks_by_position(self):
+        self.replies({"the first one": "Git Bash", "pehla wala": "Git Bash", "number 2": "Git CMD",
+                    "dusra wala kholo": "Git CMD", "दूसरा वाला": "Git CMD", "third": "Git GUI",
+                    "the last one please": "Git GUI"})
+        self.replies({"last": "Visual Studio Code", "the third one": ""}, question="visual studio")
+
+    def test_any_other_reply_picks_nothing(self):
+        self.replies(dict.fromkeys(("", "no", "no thanks", "yes", "git", "neither", "not the first one", "never mind",
+                                  "what's the weather", "open chrome", "git bash mat kholo", "fourth one"), ""))
+        self.assertEqual(chosen("the first one"), "")
+        self.assert_nothing_started()
+
+    def test_the_choice_opens_that_app(self):
+        open_app("git")
+        self.assertEqual(open_app(chosen("the second one")), "Opening Git CMD.")

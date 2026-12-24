@@ -87,7 +87,10 @@ def _can_be_opened(app: App) -> bool:
 
 def find(name: str) -> list:
     """The apps someone may mean by this name: one, several, or none when nothing is close enough."""
-    known = list_apps()
+    return _match(name, list_apps())
+
+
+def _match(name: str, known: list) -> list:
     exact = [app for app in known if app.name.casefold() == name.strip().casefold()]
     whole = _words(name)
     short = [word for word in whole if word not in AROUND]
@@ -169,15 +172,12 @@ def _sound(text: str) -> str:
 
 
 def open_app(name: str) -> str:
-    """Open the app someone means by this name. Returns the sentence to say."""
-    matches = find(name)
-    if not matches:
-        list_apps(refresh=True)  # it may have been installed since the list was read
-        matches = find(name)
-    if not matches:
-        raise AppError(f"I couldn't find an app called {' '.join(name.split())[:60]}.")
+    """Open the app someone means by this name. Returns the sentence to say: a question when unsure."""
+    global _offered
+    matches = _best(name)
     if len(matches) > 1:
-        raise AppError("I found more than one app with that name. Please say the full name.")
+        _offered = matches
+        return _question(matches)
     app = matches[0]
     if _is_gone(app):
         fresh = [new for new in list_apps(refresh=True) if new.name == app.name and not _is_gone(new)]
@@ -186,6 +186,55 @@ def open_app(name: str) -> str:
         app = fresh[0]
     _start(app)
     return f"Opening {app.name}."
+
+
+def _best(name: str) -> list:
+    """The apps that fit this name, and not also the extras of one of them: Excel, not Excel Viewer."""
+    matches = find(name)
+    if not matches:
+        list_apps(refresh=True)  # it may have been installed since the list was read
+        matches = find(name)
+    if not matches:
+        raise AppError(f"I couldn't find an app called {' '.join(name.split())[:60]}.")
+    return _without_extras(matches)
+
+
+def _without_extras(matches: list) -> list:
+    return [app for app in matches
+            if not any(set(_words(other.name)) < set(_words(app.name)) for other in matches)]
+
+
+def _question(matches: list) -> str:
+    *names, last = [app.name for app in matches]
+    if len(names) > 2:
+        return f"I found {len(matches)} apps like that. Please say more of the name."
+    return f"Did you mean {', '.join(names)} or {last}?"
+
+
+_offered = []  # the apps of the last question, until the next sentence
+IN_REPLIES = AROUND | set(_words("one wala wale wali vala number option yes haan i mean meant वाला वाले वाली हाँ"))
+POSITIONS = [set(_words(names)) for names in (
+    "first 1st 1 pehla pahla pehle pehli पहला पहले पहली",
+    "second 2nd 2 dusra doosra dusre dusri doosri दूसरा दूसरे दूसरी",
+    "third 3rd 3 teesra tisra teesre teesri तीसरा तीसरे तीसरी",
+)]
+LAST = set(_words("last aakhri akhri aakhiri आखिरी आख़िरी"))
+
+
+def chosen(text: str) -> str:
+    """The full name of the app that this reply picks from the last question, or "" for anything else."""
+    global _offered
+    offered, _offered = _offered, []
+    words = [word for word in _words(text) if word not in IN_REPLIES]
+    for reply in (text, " ".join(words)):
+        matches = _without_extras(_match(reply, offered))
+        if len(matches) == 1:
+            return matches[0].name
+    if len(words) == 1 and len(offered) <= 3:  # the names of more than three were not said
+        for app, names in [*zip(offered, POSITIONS), *((app, LAST) for app in offered[-1:])]:
+            if words[0] in names:
+                return app.name
+    return ""
 
 
 def _is_gone(app: App) -> bool:
