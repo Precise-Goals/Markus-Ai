@@ -150,6 +150,19 @@ def _progress(title: str):
     return show
 
 
+def doctor(args):
+    from sysutils.doctor import check_all
+
+    broken = 0
+    print("The last check loads the AI model and can take a minute.\n")
+    for name, problem, needed in check_all():
+        mark = "ok" if not problem else "PROBLEM" if needed else "note"
+        print(f"{mark:8} {name}{': ' + problem if problem else ''}", flush=True)
+        broken += bool(problem and needed)
+    print("\nReady. Start with: markus-ai" if not broken else "\nPlease fix what is marked PROBLEM, then run this again.")
+    return 1 if broken else 0
+
+
 def window(args):
     from app import main as open_window
 
@@ -195,6 +208,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = command("setup", setup, "download what is missing")
     sub.add_argument("--vision", action="store_true", help="also what is needed to look at the screen")
     sub.add_argument("--yes", action="store_true", help="download and accept the avatar's terms without asking")
+    command("doctor", doctor, "check that everything works")
     return parser
 
 

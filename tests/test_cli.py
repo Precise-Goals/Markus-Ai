@@ -1,6 +1,7 @@
 import contextlib
 import io
 import unittest
+from collections import namedtuple
 from pathlib import Path
 from unittest.mock import patch
 
@@ -113,6 +114,26 @@ class CliTest(unittest.TestCase):
             self.assertIn("Chrome is blocked", self.run_it("apps", "open", "chrome")[0])
             self.assertIn("may be opened again", self.run_it("apps", "allow", "chrome")[0])
         self.assertEqual(settings.load()["blocked_apps"], [])
+
+    def test_doctor_fails_only_for_what_is_needed(self):
+        from sysutils import doctor
+
+        def broken():
+            raise llama_server.EngineError("The engine is missing. Run: markus-ai setup")
+
+        ram = namedtuple("Ram", "available")
+        with patch.object(doctor, "_answer"), patch.object(doctor, "_sound", return_value="Windows has none."), \
+                patch.object(doctor, "gpu_memory", return_value=None), \
+                patch.object(doctor.psutil, "virtual_memory", return_value=ram(1.5 * 1024 ** 3)), \
+                patch.object(llama_server, "pick"), patch.object(llama_server, "engine_path") as engine:
+            text, code = self.run_it("doctor")
+            self.assertEqual(code, 0, text)
+            self.assertIn("note     Memory (RAM): Only 1.5 GB is free", text)
+            self.assertIn("ok       Settings", text)
+            engine.side_effect = broken
+            text, code = self.run_it("doctor")
+            self.assertEqual(code, 1)
+            self.assertIn("PROBLEM  AI engine: The engine is missing. Run: markus-ai setup", text)
 
     def test_the_window_opens_without_a_command(self):
         with patch.object(cli, "window", return_value=0) as window:
