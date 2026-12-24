@@ -2,8 +2,10 @@
 
 import asyncio
 import io
+import os
 import queue
 import re
+import tempfile
 import threading
 import time
 from collections import deque
@@ -12,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 import av
 import edge_tts
 import numpy as np
+import pythoncom
+import pyttsx3
 import sounddevice as sd
 
 import settings
@@ -46,6 +50,8 @@ RATE = 24000  # samples per second
 MOMENT = RATE // 25  # samples behind one reported level
 LONG = 120  # characters; the online voice needs 5 to 7 seconds for these
 AHEAD = 2  # sentences prepared at once; one alone can take longer to arrive than to play
+PATIENCE = 8  # seconds without any sound from the online voice; long sentences needed 7
+OFFLINE_FOR = 60  # seconds before the online voice is tried again after a failure
 SILENCE = np.empty(0, np.float32)
 
 # A comma counts only when enough text follows it.
@@ -54,6 +60,14 @@ ABBREVIATION = re.compile(
     r"(?<!['’\w\u0900-\u0963])(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|Smt|Rs|vs|etc|approx|डॉ|रु|[A-Z](?:\.[A-Z])*)\.\W*$",
     re.I)
 WORD = re.compile(r"[^\W_]")
+
+
+class VoiceError(Exception):
+    """Something could not be spoken. The message is a sentence for the user."""
+
+
+class NoSound(Exception):
+    """The answer of a voice was only silence."""
 
 
 def split_sentences_stream(pieces):
@@ -77,13 +91,13 @@ def split_sentences_stream(pieces):
         yield waiting.strip()
 
 
-def pick_voice(s: dict, text: str) -> str:
-    """The online voice for this text."""
+def pick_voice(s: dict, text: str) -> tuple[str, str]:
+    """The online voice for this text, and its gender."""
     name = s["voice"]
     if name == "auto":
         name = OLD_NAMES.get(DEFAULT_VOICE, DEFAULT_VOICE) or AUTO_VOICE[s["gender"]]
     voice, gender = VOICE_PRESETS.get(name, (name, s["gender"]))
-    return HINDI_VOICE[gender] if DEVANAGARI.search(text) else voice
+    return HINDI_VOICE[gender] if DEVANAGARI.search(text) else voice, gender
 
 
 def loudness(samples: np.ndarray, full: float = 0.25) -> float:
@@ -93,23 +107,99 @@ def loudness(samples: np.ndarray, full: float = 0.25) -> float:
 
 
 def decode(source) -> np.ndarray:
-    """Samples ready to play, without the long silence around them. No sound at all is an error."""
+    """Samples ready to play, without the long silence around them."""
     resampler = av.AudioResampler(format="flt", layout="mono", rate=RATE)
     with av.open(source) as file:
         frames = [*file.decode(audio=0), None]  # None collects what the resampler still holds
         samples = np.concatenate(
-            [part.to_ndarray().ravel() for frame in frames for part in resampler.resample(frame)])
+            [SILENCE, *(part.to_ndarray().ravel() for frame in frames for part in resampler.resample(frame))])
     loud = np.flatnonzero(np.abs(samples) > 0.01)
+    if not len(loud):
+        raise NoSound
     return samples[max(0, loud[0] - RATE // 20):loud[-1] + RATE // 4]
 
 
 async def _download(text: str, voice: str) -> bytes:
     audio = bytearray()
-    request = edge_tts.Communicate(text, voice, rate=TTS_RATE, pitch=TTS_PITCH, volume=TTS_VOLUME)
-    async for part in request.stream():
-        if part["type"] == "audio":
-            audio += part["data"]
+
+    async def receive():
+        request = edge_tts.Communicate(text, voice, rate=TTS_RATE, pitch=TTS_PITCH, volume=TTS_VOLUME)
+        async for part in request.stream():
+            if part["type"] == "audio":
+                audio.extend(part["data"])
+
+    now = asyncio.get_running_loop().time
+    task, size, deadline = asyncio.create_task(receive()), 0, now() + PATIENCE
+    while not task.done():
+        if len(audio) > size:
+            size, deadline = len(audio), now() + PATIENCE
+        if now() > deadline:
+            task.cancel()  # repeated, because closing a dead connection politely takes seconds
+        await asyncio.wait([task], timeout=0.05)
+    if task.cancelled():
+        raise TimeoutError
+    task.result()
     return bytes(audio)
+
+
+def online_speech(text: str, voice: str) -> np.ndarray:
+    # Not asyncio.run(): without internet it can wait many seconds for a name lookup.
+    loop = asyncio.new_event_loop()
+    try:
+        return decode(io.BytesIO(loop.run_until_complete(_download(text, voice))))
+    finally:
+        loop.close()
+
+
+def why_refused(error: Exception, voice: str) -> str:
+    """Why the online voice did not speak although the connection works. Empty when the connection failed."""
+    if type(error) is ValueError:  # edge_tts checks what it is asked for before it connects
+        return f"The online voice cannot start: {error} Correct the TTS_ lines in the .env file."
+    if getattr(error, "close_code", None) == 1007:  # how the service answers an unknown name
+        return (f"There is no online voice called {voice}. Choose one with the voice setting, "
+                "or correct TTS_VOICE in the .env file.")
+    lost = isinstance(error, edge_tts.exceptions.ConnectionClosedBeforeAudio)
+    if isinstance(error, (NoSound, edge_tts.exceptions.NoAudioReceived)) and not lost:
+        return "The online voice does not know the language of this answer. Another voice may know it."
+    return ""
+
+
+def _save_windows_speech(text: str, gender: str, path: str):
+    engine = pyttsx3.Engine()  # init() would share one engine between threads
+    language = "hi" if DEVANAGARI.search(text) else "en"
+    try:
+        voices = [v for v in engine.getProperty("voices") if v.languages[0].startswith(language)]
+    except Exception:  # pyttsx3 cannot read the details of some extra voices
+        voices = []
+    if voices:
+        voices.sort(key=lambda v: (v.gender or "").lower() != gender)
+        engine.setProperty("voice", voices[0].id)
+    elif language == "hi":
+        return  # an English voice skips Hindi letters without a word
+    engine.setProperty("rate", 170)
+    engine.save_to_file(text.replace("<", " "), path)  # Windows would read "<" as a command
+    engine.runAndWait()
+
+
+_one_at_a_time = threading.Lock()
+
+
+def windows_speech(text: str, gender: str) -> np.ndarray:
+    """Speak with a voice installed in Windows. The text stays on this PC."""
+    with _one_at_a_time, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        path = os.path.join(folder, "speech.wav")
+        pythoncom.CoInitialize()
+        try:
+            _save_windows_speech(text, gender, path)
+            return decode(path)
+        except Exception:
+            pass  # explained below; pyttsx3 itself hides most reasons
+        finally:
+            pythoncom.CoUninitialize()
+    if DEVANAGARI.search(text):
+        raise VoiceError("Windows has no Hindi voice, so Hindi needs the online voice and an internet connection.")
+    raise VoiceError("No voice works right now. Check the internet connection for the online voice, "
+                     "or the Speech page in Windows Settings for the offline voice.")
 
 
 class MarkusVoice:
@@ -118,12 +208,14 @@ class MarkusVoice:
     def __init__(self, on_level=lambda level: None):
         self.on_level = on_level
         self._stop_event = threading.Event()
+        self._online_again = 0.0
 
     def speak(self, text: str):
         self.stream_and_play([text])
 
     def stream_and_play(self, pieces):
-        """Speak text while it is still being written. Returns when everything was heard."""
+        """Speak text while it is still being written. Returns when everything was heard.
+        Raises VoiceError when something could not be spoken, but takes all the text first."""
         self._stop_event.clear()
         sentences, player = queue.SimpleQueue(), None
         with ThreadPoolExecutor(AHEAD + 1, "voice") as pool:
@@ -141,17 +233,24 @@ class MarkusVoice:
     def stop(self):
         self._stop_event.set()
 
-    def _prepare(self, sentence: str) -> np.ndarray:
-        voice = pick_voice(settings.load(), sentence)  # read again, so that a change applies at once
-        try:
-            return decode(io.BytesIO(asyncio.run(_download(sentence, voice))))
-        except Exception:
-            return SILENCE
+    def _prepare(self, sentence: str, problems: list) -> np.ndarray:
+        voice, gender = pick_voice(settings.load(), sentence)  # read again, so that a change applies at once
+        if time.perf_counter() >= self._online_again:
+            try:
+                return online_speech(sentence, voice)
+            except Exception as error:
+                reason = why_refused(error, voice)
+                if reason:
+                    problems.append(VoiceError(reason))
+                else:
+                    self._online_again = time.perf_counter() + OFFLINE_FOR
+        return windows_speech(sentence, gender)
 
     def _play(self, sentences: queue.SimpleQueue, pool: ThreadPoolExecutor):
         """Play the sentences in order while the next ones are being prepared."""
+        problems = []
         # The first one starts before the speaker opens, because opening takes time.
-        coming = deque([pool.submit(self._prepare, sentences.get())])
+        coming = deque([pool.submit(self._prepare, sentences.get(), problems)])
         sound, heard, more = SILENCE, deque(), True
         try:
             with sd.OutputStream(samplerate=RATE, channels=1, dtype="float32") as speaker:
@@ -161,9 +260,12 @@ class MarkusVoice:
                         sentence = sentences.get()
                         more = sentence is not None
                         if more:
-                            coming.append(pool.submit(self._prepare, sentence))
+                            coming.append(pool.submit(self._prepare, sentence, problems))
                     if not len(sound) and coming and coming[0].done():
-                        sound = coming.popleft().result()
+                        try:
+                            sound = coming.popleft().result()
+                        except VoiceError as error:
+                            problems.append(error)
                         start = time.perf_counter() + speaker.latency - speaker.write_available / RATE
                         heard.extend((start + i / RATE, loudness(sound[i:i + MOMENT]))
                                      for i in range(0, len(sound), MOMENT))
@@ -185,8 +287,13 @@ class MarkusVoice:
                     if not (more or coming or len(sound) or heard):
                         break
                     time.sleep(0.005)
+        except sd.PortAudioError as error:
+            raise VoiceError("No sound could be played. Connect speakers or headphones, choose them "
+                             "in Windows, then start the program again.") from error
         finally:
             self._report(0.0)
+        if problems:
+            raise problems[0]
 
     def _report(self, level: float):
         try:

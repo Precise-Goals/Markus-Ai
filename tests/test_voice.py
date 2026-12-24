@@ -1,15 +1,18 @@
+import asyncio
 import io
 import threading
 import time
 import unittest
 import wave
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 
 import settings
 from speech import voice_layer
-from speech.voice_layer import RATE, VOICE_PRESETS, MarkusVoice, loudness, pick_voice, split_sentences_stream
+from speech.voice_layer import (
+    RATE, VOICE_PRESETS, MarkusVoice, VoiceError, loudness, pick_voice, split_sentences_stream)
 
 
 def tone(seconds, volume=0.5):
@@ -75,6 +78,31 @@ class OnlineVoice:
         yield {"type": "audio", "data": self.sound}
 
 
+class WindowsVoice:
+    """Stands in for pyttsx3.Engine."""
+
+    voices = [SimpleNamespace(id="david", gender="Male", languages=["en-US"]),
+              SimpleNamespace(id="zira", gender="Female", languages=["en-US"])]
+
+    def __init__(self):
+        self.chosen, self.job = {}, None
+
+    def getProperty(self, name):
+        return self.voices
+
+    def setProperty(self, name, value):
+        self.chosen[name] = value
+
+    def save_to_file(self, text, path):
+        self.job = text, path
+
+    def runAndWait(self):
+        text, path = self.job
+        self.calls.append((text, self.chosen.get("voice"), threading.get_ident()))
+        with open(path, "wb") as file:
+            file.write(OnlineVoice.sound)
+
+
 class VoiceTest(unittest.TestCase):
     def setUp(self):
         self.clock, self.levels = Clock(), []
@@ -83,6 +111,8 @@ class VoiceTest(unittest.TestCase):
         self.replace(voice_layer, "time", self.clock)
         self.replace(voice_layer.sd, "OutputStream", lambda **options: self.speaker)
         self.replace(voice_layer.edge_tts, "Communicate", self.online)
+        self.windows = type("Windows", (WindowsVoice,), {"calls": []})
+        self.replace(voice_layer.pyttsx3, "Engine", self.windows)
         self.voice = MarkusVoice(on_level=lambda level: self.levels.append((self.clock.now, level)))
 
     def replace(self, target, name, fake):
@@ -178,7 +208,7 @@ class VoiceTest(unittest.TestCase):
                 self.played.append("aborted")
 
         self.speaker = Gone(self.clock)
-        with self.assertRaises(voice_layer.sd.PortAudioError):
+        with self.assertRaisesRegex(VoiceError, "speakers or headphones"):
             self.voice.speak("Hello there, friend.")
         self.assertEqual(self.speaker.played, ["aborted"])
 
@@ -193,6 +223,110 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(threading.active_count(), before)
         self.assertEqual(self.spoken(), ["This part was written."])
 
+    def lose_internet(self, error=OSError("no internet")):
+        async def stream(request):
+            raise error
+            yield
+
+        self.online.stream = stream
+
+    def test_without_internet_a_windows_voice_of_the_same_gender_speaks(self):
+        self.addCleanup(settings.update, gender="female")
+        self.lose_internet()
+        for gender in ("female", "male"):
+            settings.update(gender=gender)
+            self.voice.speak("Is 3 < 5 <audio src='x'/> true?")
+        self.assertEqual([(text, voice) for text, voice, thread in self.windows.calls],
+                         [("Is 3   5  audio src='x'/> true?", "zira"), ("Is 3   5  audio src='x'/> true?", "david")])
+        self.assertGreater(max(level for moment, level in self.levels), 0.8)
+
+    def test_the_online_voice_gets_a_pause_after_a_failure(self):
+        working = self.online.stream
+        self.lose_internet()
+        self.voice.speak("This is the first one.")
+        self.online.stream = working
+        self.voice.speak("This is the second one.")
+        self.assertEqual(self.spoken(), ["This is the first one."])
+        self.clock.now += voice_layer.OFFLINE_FOR
+        self.voice.speak("This is the third one.")
+        self.assertEqual(self.spoken(), ["This is the first one.", "This is the third one."])
+        self.assertEqual(len(self.windows.calls), 2)
+
+    def test_an_online_voice_that_never_answers_is_given_up(self):
+        async def stream(request):
+            await asyncio.sleep(60)
+            yield
+
+        self.online.stream = stream
+        self.replace(voice_layer, "PATIENCE", 0.05)
+        self.voice.speak("Hello there, friend.")
+        self.assertEqual(len(self.windows.calls), 1)
+
+    def test_text_the_online_voice_cannot_read_is_not_lost_internet(self):
+        unread, working = voice_layer.edge_tts.exceptions.NoAudioReceived, self.online.stream
+
+        async def only_silence(request):
+            yield {"type": "audio", "data": wav(np.zeros(RATE))}
+
+        for answer in (lambda: self.lose_internet(unread()), lambda: setattr(self.online, "stream", only_silence)):
+            answer()
+            self.windows.calls.clear()
+            with self.assertRaisesRegex(VoiceError, "does not know the language"):
+                self.voice.speak("ਮੈਂ ਠੀਕ ਹਾਂ, ਧੰਨਵਾਦ।")
+            self.assertEqual(len(self.windows.calls), 1)
+            self.online.stream = working
+            self.voice.speak("The online voice goes on.")
+            self.assertEqual(len(self.windows.calls), 1)
+
+    def test_the_real_reason_is_told_when_no_voice_can_read_it(self):
+        self.lose_internet(voice_layer.edge_tts.exceptions.NoAudioReceived())
+        self.windows.runAndWait = lambda engine: None
+        with self.assertRaisesRegex(VoiceError, "does not know the language"):
+            self.voice.speak("ਮੈਂ ਠੀਕ ਹਾਂ, ਧੰਨਵਾਦ।")
+
+    def test_a_wrong_voice_name_is_not_lost_internet(self):
+        unknown = voice_layer.edge_tts.exceptions.ConnectionClosedBeforeAudio()
+        unknown.close_code = 1007
+        for error, reason in ((unknown, "no online voice called en-US-NopeNeural"),
+                              (ValueError("Invalid voice 'en-US-NopeNeural'."), "Invalid voice 'en-US-NopeNeural'")):
+            self.lose_internet(error)
+            with patch.object(voice_layer, "DEFAULT_VOICE", "en-US-NopeNeural"):
+                with self.assertRaisesRegex(VoiceError, reason + ".*env"):
+                    self.voice.speak("Hello there, friend.")
+        self.assertEqual((len(self.spoken()), len(self.windows.calls)), (2, 2))
+
+    def test_a_connection_that_closes_early_is_lost_internet(self):
+        self.lose_internet(voice_layer.edge_tts.exceptions.ConnectionClosedBeforeAudio())
+        self.voice.speak("This is the first one.")
+        self.voice.speak("This is the second one.")
+        self.assertEqual((len(self.spoken()), len(self.windows.calls)), (1, 2))
+
+    def test_when_no_voice_works_the_whole_answer_is_still_written(self):
+        self.lose_internet()
+        self.windows.runAndWait = lambda engine: None  # pyttsx3 hides errors: there is just no file
+        written, pieces = [], ["This is the first one. ", "This is the second one. ", "And the end."]
+        before = threading.active_count()
+        with self.assertRaisesRegex(VoiceError, "No voice works right now"):
+            self.voice.stream_and_play(written.append(piece) or piece for piece in pieces)
+        self.assertEqual(written, pieces)
+        self.assertEqual(threading.active_count(), before)
+
+    def test_hindi_is_never_skipped_in_silence(self):
+        self.lose_internet()
+        with self.assertRaisesRegex(VoiceError, "no Hindi voice"):
+            self.voice.speak("मैं ठीक हूँ, धन्यवाद। This part is in English.")
+        self.assertEqual([text for text, *rest in self.windows.calls], ["This part is in English."])
+
+    def test_without_a_speaker_the_whole_answer_is_still_written(self):
+        def no_speaker(**options):
+            raise voice_layer.sd.PortAudioError("no device")
+
+        self.replace(voice_layer.sd, "OutputStream", no_speaker)
+        written, pieces = [], ["This is the first one. ", "This is the second one."]
+        with self.assertRaisesRegex(VoiceError, "speakers or headphones"):
+            self.voice.stream_and_play(written.append(piece) or piece for piece in pieces)
+        self.assertEqual(written, pieces)
+
     def test_loudness_uses_the_range(self):
         quiet, normal, loud = (loudness(tone(0.04, volume)) for volume in (0.002, 0.1, 0.4))
         self.assertEqual(quiet, 0)
@@ -202,7 +336,7 @@ class VoiceTest(unittest.TestCase):
 class ChoiceTest(unittest.TestCase):
     def voice(self, text="Hello there.", old="", **chosen):
         with patch.object(voice_layer, "DEFAULT_VOICE", old):
-            return pick_voice({"voice": "auto", "gender": "female", **chosen}, text)
+            return pick_voice({"voice": "auto", "gender": "female", **chosen}, text)[0]
 
     def test_the_settings_offer_every_voice(self):
         self.assertEqual(settings.SETTINGS["voice"].choices, ("auto", *VOICE_PRESETS))
