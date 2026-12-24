@@ -45,6 +45,7 @@ class CliTest(unittest.TestCase):
             (("settings", "facts", "x"), "markus-ai memory"),
             (("memory", "forget", "seven"), "no fact number"),
             (("models", "use", "nothing"), "no model called nothing"),
+            (("apps", "add", "game"), "a name and a file"),
         ):
             text, code = self.run_it(*words)
             self.assertIn(reason, text)
@@ -88,6 +89,15 @@ class CliTest(unittest.TestCase):
             self.assertIn("cannot see", self.run_it("models", "use", "small", "--vision")[0])
             self.assertEqual(self.run_it("models", "use", "Seeing", "--vision")[1], 0)
         self.assertEqual((settings.load()["vision_model"], settings.load()["chat_model"]), ("seeing", ""))
+
+    def test_apps(self):
+        with patch.object(cli.apps, "list_apps", return_value=[cli.apps.App("Chrome", "chrome"),
+                                                               cli.apps.App("My game", "D:\\game.exe", True)]):
+            settings.update(blocked_apps=["Chrome"])
+            self.assertEqual(self.run_it("apps")[0], "Chrome  [blocked]\nMy game  (D:\\game.exe)\n")
+            self.assertIn("Chrome is blocked", self.run_it("apps", "open", "chrome")[0])
+            self.assertIn("may be opened again", self.run_it("apps", "allow", "chrome")[0])
+        self.assertEqual(settings.load()["blocked_apps"], [])
 
     def test_the_window_opens_without_a_command(self):
         with patch.object(cli, "window", return_value=0) as window:

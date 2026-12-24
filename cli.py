@@ -7,6 +7,7 @@ import settings
 from config import adopt_old_data, older_copies
 from Core.downloads import DownloadError, add_model
 from Core.llama_server import EngineError, find_models, pick
+from features import apps
 
 GIB = 1024 ** 3
 
@@ -95,6 +96,30 @@ def models(args):
             print(f"{name}  ({model.path.stat().st_size / GIB:.1f} GB{', can see' if model.mmproj else ''}){note}")
 
 
+def manage_apps(args):
+    if args.action == "add":
+        if len(args.words) < 2:
+            raise ValueError('Type a name and a file, like this: markus-ai apps add "My game" "C:\\Games\\game.exe"')
+        name = " ".join(args.words[:-1])
+        apps.add_app(name, args.words[-1])
+        print(f"Added {name}. Say: open {name}")
+    elif args.action == "list":
+        for app in apps.find(" ".join(args.words)) if args.words else apps.list_apps():
+            note = f"  ({app.target})" if app.custom else ""
+            print(f"{app.name}{note}{'  [blocked]' if apps.is_blocked(app.name) else ''}")
+    else:
+        name = _words(args, "the name of an app")
+        if args.action == "open":
+            print(apps.open_app(name))
+        elif args.action == "remove":
+            apps.remove_app(name)
+            print(f"Removed {name} from your list. The file is still there.")
+        elif args.action == "block":
+            print(f"{apps.block(name)} will not be opened any more.")
+        else:
+            print(f"{apps.allow(name)} may be opened again.")
+
+
 def window(args):
     from app import main as open_window
 
@@ -135,6 +160,8 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--yes", action="store_true", help="erase without asking")
     sub = command("models", models, "the AI models on this computer", ("list", "use", "add"), "a model's name, or the path of a GGUF file")
     sub.add_argument("--vision", action="store_true", help="use it for looking at the screen")
+    command("apps", manage_apps, "the apps your companion can open",
+            ("list", "open", "add", "remove", "block", "allow"), "an app's name; to add one also its .exe or .lnk file")
     return parser
 
 
