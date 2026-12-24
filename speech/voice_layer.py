@@ -9,7 +9,8 @@ import tempfile
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from itertools import takewhile
 
 import av
 import edge_tts
@@ -119,7 +120,7 @@ def decode(source) -> np.ndarray:
     return samples[max(0, loud[0] - RATE // 20):loud[-1] + RATE // 4]
 
 
-async def _download(text: str, voice: str) -> bytes:
+async def _download(text: str, voice: str, stopped: threading.Event) -> bytes:
     audio = bytearray()
 
     async def receive():
@@ -133,7 +134,7 @@ async def _download(text: str, voice: str) -> bytes:
     while not task.done():
         if len(audio) > size:
             size, deadline = len(audio), now() + PATIENCE
-        if now() > deadline:
+        if stopped.is_set() or now() > deadline:
             task.cancel()  # repeated, because closing a dead connection politely takes seconds
         await asyncio.wait([task], timeout=0.05)
     if task.cancelled():
@@ -142,11 +143,11 @@ async def _download(text: str, voice: str) -> bytes:
     return bytes(audio)
 
 
-def online_speech(text: str, voice: str) -> np.ndarray:
+def online_speech(text: str, voice: str, stopped: threading.Event) -> np.ndarray:
     # Not asyncio.run(): without internet it can wait many seconds for a name lookup.
     loop = asyncio.new_event_loop()
     try:
-        return decode(io.BytesIO(loop.run_until_complete(_download(text, voice))))
+        return decode(io.BytesIO(loop.run_until_complete(_download(text, voice, stopped))))
     finally:
         loop.close()
 
@@ -207,7 +208,9 @@ class MarkusVoice:
 
     def __init__(self, on_level=lambda level: None):
         self.on_level = on_level
-        self._stop_event = threading.Event()
+        self._stopped = threading.Event()  # belongs to everything asked for since the last stop()
+        self._swap = threading.Lock()
+        self._turn = threading.Lock()
         self._online_again = 0.0
 
     def speak(self, text: str):
@@ -215,31 +218,48 @@ class MarkusVoice:
 
     def stream_and_play(self, pieces):
         """Speak text while it is still being written. Returns when everything was heard.
-        Raises VoiceError when something could not be spoken, but takes all the text first."""
-        self._stop_event.clear()
-        sentences, player = queue.SimpleQueue(), None
-        with ThreadPoolExecutor(AHEAD + 1, "voice") as pool:
+        Raises VoiceError when something could not be spoken, but takes all the text first.
+        After stop() it closes the text after the next piece, so the model can stop writing."""
+        stopped = self._stopped
+        sentences, player, failure = queue.SimpleQueue(), None, None
+        with self._turn, ThreadPoolExecutor(AHEAD + 1, "voice") as pool:
             try:
-                for sentence in split_sentences_stream(pieces):
-                    sentences.put(sentence)
-                    player = player or pool.submit(self._play, sentences, pool)
-            finally:
+                try:
+                    for sentence in split_sentences_stream(takewhile(lambda _: not stopped.is_set(), pieces)):
+                        if stopped.is_set():
+                            break
+                        sentences.put(sentence)
+                        player = player or pool.submit(self._play, sentences, pool, stopped)
+                    if stopped.is_set() and hasattr(pieces, "close"):
+                        pieces.close()
+                except Exception as error:
+                    failure = error  # raised below, after what was written has been spoken
                 sentences.put(None)
-                if player:
-                    player.exception()  # waits; the pool must stay open for the player
+                while player and wait([player], timeout=0.1).not_done:
+                    pass  # an endless wait would keep Ctrl+C from working on Windows
+            except BaseException:  # Ctrl+C
+                self.stop()
+                raise
+            if failure:
+                raise failure
             if player:
                 player.result()
 
     def stop(self):
-        self._stop_event.set()
+        """Silence everything asked for so far. Any thread may call this."""
+        with self._swap:
+            self._stopped.set()
+            self._stopped = threading.Event()
 
-    def _prepare(self, sentence: str, problems: list) -> np.ndarray:
+    def _prepare(self, sentence: str, problems: list, stopped: threading.Event) -> np.ndarray:
         s = settings.load()  # read again, so that a change applies at once
         voice, gender = pick_voice(s, sentence)
         if s["voice_engine"] == "online" and time.perf_counter() >= self._online_again:
             try:
-                return online_speech(sentence, voice)
+                return online_speech(sentence, voice, stopped)
             except Exception as error:
+                if stopped.is_set():
+                    return SILENCE
                 reason = why_refused(error, voice)
                 if reason:
                     problems.append(VoiceError(reason))
@@ -247,21 +267,21 @@ class MarkusVoice:
                     self._online_again = time.perf_counter() + OFFLINE_FOR
         return windows_speech(sentence, gender)
 
-    def _play(self, sentences: queue.SimpleQueue, pool: ThreadPoolExecutor):
+    def _play(self, sentences: queue.SimpleQueue, pool: ThreadPoolExecutor, stopped: threading.Event):
         """Play the sentences in order while the next ones are being prepared."""
         problems = []
         # The first one starts before the speaker opens, because opening takes time.
-        coming = deque([pool.submit(self._prepare, sentences.get(), problems)])
+        coming = deque([pool.submit(self._prepare, sentences.get(), problems, stopped)])
         sound, heard, more = SILENCE, deque(), True
         try:
             with sd.OutputStream(samplerate=RATE, channels=1, dtype="float32") as speaker:
                 last_room = time.perf_counter()
-                while not self._stop_event.is_set():
+                while not stopped.is_set():
                     while more and len(coming) < AHEAD and not sentences.empty():
                         sentence = sentences.get()
                         more = sentence is not None
                         if more:
-                            coming.append(pool.submit(self._prepare, sentence, problems))
+                            coming.append(pool.submit(self._prepare, sentence, problems, stopped))
                     if not len(sound) and coming and coming[0].done():
                         try:
                             sound = coming.popleft().result()
@@ -288,12 +308,14 @@ class MarkusVoice:
                     if not (more or coming or len(sound) or heard):
                         break
                     time.sleep(0.005)
+                else:
+                    speaker.abort()  # drops what the speaker still holds, about 0.2 seconds
         except sd.PortAudioError as error:
             raise VoiceError("No sound could be played. Connect speakers or headphones, choose them "
                              "in Windows, then start the program again.") from error
         finally:
             self._report(0.0)
-        if problems:
+        if problems and not stopped.is_set():
             raise problems[0]
 
     def _report(self, level: float):

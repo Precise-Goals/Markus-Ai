@@ -46,7 +46,7 @@ class Speaker:
     latency = 0.1
 
     def __init__(self, clock):
-        self.clock, self.free_at, self.played = clock, 0.0, []
+        self.clock, self.free_at, self.played, self.aborted = clock, 0.0, [], []
 
     def __enter__(self):
         self.free_at = self.clock.now + self.latency
@@ -54,6 +54,9 @@ class Speaker:
 
     def __exit__(self, *error):
         pass
+
+    def abort(self):
+        self.aborted.append(self.clock.now)
 
     @property
     def write_available(self):
@@ -339,6 +342,98 @@ class VoiceTest(unittest.TestCase):
         with self.assertRaisesRegex(VoiceError, "speakers or headphones"):
             self.voice.stream_and_play(written.append(piece) or piece for piece in pieces)
         self.assertEqual(written, pieces)
+
+    def test_stop_silences_at_once_and_the_next_answer_speaks(self):
+        asked = []
+
+        def stop_at_the_first_sound(level):
+            self.levels.append((self.clock.now, level))
+            if level and not asked:
+                asked.append(self.clock.now)
+                self.voice.stop()
+
+        self.online.sound = wav(tone(5))
+        self.voice.on_level = stop_at_the_first_sound
+        before = threading.active_count()
+        self.voice.speak("This is the first one. This is the second one.")
+        self.assertLess(self.speaker.aborted[0] - asked[0], 0.01)
+        self.assertEqual(self.levels[-1][1], 0, "the mouth closes")
+        self.assertLess(sum(len(samples) for start, samples in self.speaker.played), RATE)
+        self.assertEqual(threading.active_count(), before)
+        self.voice.speak("This is a new answer.")
+        self.assertEqual(self.spoken()[-1], "This is a new answer.")
+        self.assertEqual(len(self.speaker.aborted), 1)
+
+    def test_stop_while_the_voice_is_still_being_made(self):
+        finished = []
+
+        async def stream(request):
+            self.voice.stop()
+            await asyncio.sleep(2)
+            finished.append(request.text)
+            yield
+
+        working, self.online.stream = self.online.stream, stream
+        self.voice.speak("Hello there, friend.")
+        self.assertEqual((finished, self.speaker.played, self.windows.calls), ([], [], []))
+        self.online.stream = working
+        self.voice.speak("The online voice is still used.")
+        self.assertEqual(self.windows.calls, [])
+
+    def test_stop_ends_the_text_too(self):
+        written = []
+
+        def answer():
+            try:
+                for number in range(100):
+                    if number == 3:
+                        self.voice.stop()
+                    written.append(number)
+                    yield f"word {number} and "
+            finally:
+                written.append("closed")
+
+        text = answer()
+        self.voice.stream_and_play(text)
+        self.assertEqual(written, [0, 1, 2, 3, "closed"])
+
+    def test_stop_also_ends_an_answer_that_waits_for_its_turn(self):
+        waiting = threading.Thread(target=self.voice.speak, args=("This one waits.",))
+        arrivals, turn = threading.Semaphore(0), self.voice._turn
+
+        class Turn:
+            def __enter__(self):
+                arrivals.release()
+                turn.acquire()
+
+            def __exit__(self, *error):
+                turn.release()
+
+        def stop(level):
+            if level and not waiting.ident:
+                arrivals.acquire()  # the first one
+                waiting.start()
+                self.assertTrue(arrivals.acquire(timeout=5))
+                self.voice.stop()
+
+        self.voice._turn = Turn()
+        self.voice.on_level = stop
+        self.voice.speak("This is the first one.")
+        waiting.join(5)
+        self.assertEqual(self.spoken(), ["This is the first one."])
+
+    def test_ctrl_c_stops_the_voice(self):
+        self.online.sound = wav(tone(5))
+
+        def interrupted():
+            yield "This is the first one. And"
+            while not self.speaker.played:
+                time.sleep(0.01)
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.voice.stream_and_play(interrupted())
+        self.assertEqual(len(self.speaker.aborted), 1)
 
     def test_loudness_uses_the_range(self):
         quiet, normal, loud = (loudness(tone(0.04, volume)) for volume in (0.002, 0.1, 0.4))
