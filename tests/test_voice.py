@@ -7,8 +7,9 @@ from unittest.mock import patch
 
 import numpy as np
 
+import settings
 from speech import voice_layer
-from speech.voice_layer import RATE, MarkusVoice, loudness, split_sentences_stream
+from speech.voice_layer import RATE, VOICE_PRESETS, MarkusVoice, loudness, pick_voice, split_sentences_stream
 
 
 def tone(seconds, volume=0.5):
@@ -155,6 +156,14 @@ class VoiceTest(unittest.TestCase):
         last_loud = max(moment for moment, level in self.levels if level)
         self.assertAlmostEqual(last_loud - starts_at, 0.36, delta=0.015)  # when it is heard, not written
 
+    def test_a_changed_voice_applies_to_the_next_sentence(self):
+        self.addCleanup(settings.update, voice="auto")
+        for name in ("brian-male", "emma-female"):
+            settings.update(voice=name)
+            self.voice.speak("Hello there, friend.")
+        self.assertEqual([voice for text, voice in self.online.calls],
+                         ["en-US-BrianMultilingualNeural", "en-US-EmmaMultilingualNeural"])
+
     def test_a_speaker_that_disappears_is_an_error(self):
         gives_up = time.monotonic() + 5
 
@@ -188,6 +197,27 @@ class VoiceTest(unittest.TestCase):
         quiet, normal, loud = (loudness(tone(0.04, volume)) for volume in (0.002, 0.1, 0.4))
         self.assertEqual(quiet, 0)
         self.assertTrue(0.3 < normal < 0.6 < loud <= 1, (normal, loud))
+
+
+class ChoiceTest(unittest.TestCase):
+    def voice(self, text="Hello there.", old="", **chosen):
+        with patch.object(voice_layer, "DEFAULT_VOICE", old):
+            return pick_voice({"voice": "auto", "gender": "female", **chosen}, text)
+
+    def test_the_settings_offer_every_voice(self):
+        self.assertEqual(settings.SETTINGS["voice"].choices, ("auto", *VOICE_PRESETS))
+
+    def test_auto_follows_the_gender(self):
+        self.assertEqual(self.voice(gender="female"), "en-US-AvaMultilingualNeural")
+        self.assertEqual(self.voice(gender="male"), "en-US-BrianMultilingualNeural")
+        self.assertEqual(self.voice(gender="neutral"), "en-US-EmmaMultilingualNeural")
+
+    def test_a_chosen_voice_wins(self):
+        self.assertEqual(self.voice(voice="andrew-male", old="hi_female"), "en-US-AndrewMultilingualNeural")
+
+    def test_the_old_voice_setting_still_works(self):
+        self.assertEqual(self.voice(old="guy_conversational"), "en-US-GuyNeural")
+        self.assertEqual(self.voice(old="en-GB-SoniaNeural"), "en-GB-SoniaNeural")
 
 
 class SentenceTest(unittest.TestCase):

@@ -46,14 +46,10 @@ load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 # ==============================================================================
 # 1. VOICE (TTS) SETTINGS
 # ==============================================================================
-# Available Voice Presets:
-#   - "brian_multilingual" : Microsoft's newest natural, expressive human multilingual voice (Default)
-#   - "guy_conversational" : Warm, friendly American male assistant
-#   - "prabhat_indian"     : Natural Indian English / Hinglish male
-#   - "neerja_expressive"  : Expressive Indian female
-#   - "hi_male"            : Pure Hindi Madhur Neural (Devanagari)
-#   - "hi_female"          : Pure Hindi Swara Neural (Devanagari)
-DEFAULT_VOICE = os.getenv("TTS_VOICE", "brian_multilingual")
+# Choose a voice with the "voice" setting. TTS_VOICE from an older .env still
+# works while that setting is "auto". It can also be any Edge voice name, such
+# as "en-GB-SoniaNeural".
+DEFAULT_VOICE = os.getenv("TTS_VOICE", "")
 
 # Speech Rate / Speed:
 #   - "+0%"  : Natural 1.0x human speaking rhythm (Recommended)

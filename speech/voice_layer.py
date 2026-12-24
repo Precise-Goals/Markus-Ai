@@ -14,15 +14,30 @@ import edge_tts
 import numpy as np
 import sounddevice as sd
 
+import settings
 from config import DEFAULT_VOICE, TTS_PITCH, TTS_RATE, TTS_VOLUME
 
+# What the user can choose: the online voice behind it, and its gender.
 VOICE_PRESETS = {
-    "brian_multilingual": "en-US-BrianMultilingualNeural",
-    "guy_conversational": "en-US-GuyNeural",
-    "prabhat_indian": "en-IN-PrabhatNeural",
-    "neerja_expressive": "en-IN-NeerjaExpressiveNeural",
-    "hi_male": "hi-IN-MadhurNeural",
-    "hi_female": "hi-IN-SwaraNeural",
+    "ava-female": ("en-US-AvaMultilingualNeural", "female"),
+    "emma-female": ("en-US-EmmaMultilingualNeural", "female"),
+    "neerja-female-indian": ("en-IN-NeerjaExpressiveNeural", "female"),
+    "swara-female-hindi": ("hi-IN-SwaraNeural", "female"),
+    "andrew-male": ("en-US-AndrewMultilingualNeural", "male"),
+    "brian-male": ("en-US-BrianMultilingualNeural", "male"),
+    "guy-male": ("en-US-GuyNeural", "male"),
+    "prabhat-male-indian": ("en-IN-PrabhatNeural", "male"),
+    "madhur-male-hindi": ("hi-IN-MadhurNeural", "male"),
+}
+# Emma has the pitch closest to the middle: 168 Hz. Ava has 205, Brian and Andrew about 120.
+AUTO_VOICE = {"female": "ava-female", "male": "brian-male", "neutral": "emma-female"}
+OLD_NAMES = {  # for TTS_VOICE in an older .env
+    "brian_multilingual": "brian-male",
+    "guy_conversational": "guy-male",
+    "prabhat_indian": "prabhat-male-indian",
+    "neerja_expressive": "neerja-female-indian",
+    "hi_male": "madhur-male-hindi",
+    "hi_female": "swara-female-hindi",
 }
 
 RATE = 24000  # samples per second
@@ -58,6 +73,17 @@ def split_sentences_stream(pieces):
         waiting = waiting[begin:]
     if WORD.search(waiting):
         yield waiting.strip()
+
+
+def pick_voice(s: dict, text: str) -> str:
+    """The online voice for this text."""
+    name = s["voice"]
+    if name == "auto":
+        name = OLD_NAMES.get(DEFAULT_VOICE, DEFAULT_VOICE) or AUTO_VOICE[s["gender"]]
+    voice, gender = VOICE_PRESETS.get(name, (name, s["gender"]))
+    if re.search("[\u0900-\u097f]", text):
+        voice = "hi-IN-MadhurNeural"
+    return voice
 
 
 def loudness(samples: np.ndarray, full: float = 0.25) -> float:
@@ -116,9 +142,7 @@ class MarkusVoice:
         self._stop_event.set()
 
     def _prepare(self, sentence: str) -> np.ndarray:
-        voice = VOICE_PRESETS.get(DEFAULT_VOICE, DEFAULT_VOICE)
-        if re.search("[\u0900-\u097f]", sentence):
-            voice = VOICE_PRESETS["hi_male"]
+        voice = pick_voice(settings.load(), sentence)  # read again, so that a change applies at once
         try:
             return decode(io.BytesIO(asyncio.run(_download(sentence, voice))))
         except Exception:

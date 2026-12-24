@@ -143,7 +143,7 @@ Markus/
 ## 6. Master Configuration: `config.py`
 
 Adjust all settings centrally in `config.py`:
-- **Voice Preset:** `DEFAULT_VOICE = "brian_multilingual"` (or `"guy_conversational"`, `"prabhat_indian"`, `"hi_male"`)
+- **Voice:** the `voice` setting; `auto` follows the `gender` setting
 - **Rate:** `TTS_RATE = "+0%"` (natural human speaking speed)
 - **Pitch:** `TTS_PITCH = "+0Hz"` (natural contour)
 - **Volume:** `TTS_VOLUME = "+0%"` (standard volume)
