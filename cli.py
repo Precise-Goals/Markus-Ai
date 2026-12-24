@@ -5,6 +5,11 @@ import sys
 
 import settings
 from config import adopt_old_data, older_copies
+from Core.downloads import DownloadError, add_model
+from Core.llama_server import EngineError, find_models, pick
+
+GIB = 1024 ** 3
+
 
 def show_settings(args):
     rule = settings.SETTINGS.get(args.key)
@@ -66,10 +71,40 @@ def _vault():
     return MarkusMemory()
 
 
+def models(args):
+    if args.action == "add":
+        print(f"Added {add_model(_words(args, 'the path of a GGUF file'))}")
+    elif args.action == "use":
+        name = _words(args, "the name of a model").lower()
+        found = find_models()
+        if name not in found:
+            raise ValueError(f"There is no model called {name}. See them all with: markus-ai models")
+        if args.vision and not found[name].mmproj:
+            raise ValueError(f"{name} cannot see pictures. Its mmproj file is missing.")
+        settings.update(**{"vision_model" if args.vision else "chat_model": name})
+        print(f"{name} is now used for {'the screen' if args.vision else 'talking'}.")
+    else:
+        used = {}
+        for purpose, label in (("chat", "talking"), ("vision", "the screen")):
+            try:
+                used.setdefault(pick(purpose), []).append(label)
+            except EngineError as e:
+                print(e)
+        for name, model in find_models().items():
+            note = f"  <- used for {' and '.join(used[name])}" if name in used else ""
+            print(f"{name}  ({model.path.stat().st_size / GIB:.1f} GB{', can see' if model.mmproj else ''}){note}")
+
+
 def window(args):
     from app import main as open_window
 
     return open_window()
+
+
+def _words(args, what: str) -> str:
+    if not args.words:
+        raise ValueError(f"Please add {what}.")
+    return " ".join(args.words)
 
 
 def _confirm(question: str) -> bool:
@@ -98,6 +133,8 @@ def _parser() -> argparse.ArgumentParser:
                   ("show", "add", "forget", "on", "off", "erase"), "the fact to add, or its number to forget")
     sub.add_argument("--last", type=int, default=5, metavar="N", help="how many past conversations to show")
     sub.add_argument("--yes", action="store_true", help="erase without asking")
+    sub = command("models", models, "the AI models on this computer", ("list", "use", "add"), "a model's name, or the path of a GGUF file")
+    sub.add_argument("--vision", action="store_true", help="use it for looking at the screen")
     return parser
 
 
@@ -108,7 +145,7 @@ def main(argv=None) -> int:
     adopt_old_data()
     try:
         return args.run(args) or 0
-    except ValueError as problem:
+    except (ValueError, EngineError, DownloadError) as problem:
         print(problem, file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):

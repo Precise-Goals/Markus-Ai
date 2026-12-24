@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import cli
 import settings
+from Core import llama_server
 
 
 class CliTest(unittest.TestCase):
@@ -43,6 +44,7 @@ class CliTest(unittest.TestCase):
             (("settings", "voise"), "no setting called voise"),
             (("settings", "facts", "x"), "markus-ai memory"),
             (("memory", "forget", "seven"), "no fact number"),
+            (("models", "use", "nothing"), "no model called nothing"),
         ):
             text, code = self.run_it(*words)
             self.assertIn(reason, text)
@@ -69,6 +71,23 @@ class CliTest(unittest.TestCase):
             vault().erase.assert_called_once()
             with patch.object(cli, "older_copies", return_value=[Path("D:/old/chroma_db")]):
                 self.assertIn("chroma_db", self.run_it("memory", "erase", "--yes")[0])
+
+    def test_models(self):
+        folder = Path(settings.DATA_ROOT, "models")
+        found = {name: llama_server.Model(folder / f"{name}.gguf", eyes) for name, eyes in
+                 (("small", None), ("seeing", folder / "mmproj.gguf"))}
+        folder.mkdir(parents=True, exist_ok=True)
+        for model in found.values():
+            model.path.write_bytes(b"GGUF")
+            self.addCleanup(model.path.unlink)
+        with patch.object(cli, "find_models", return_value=found), \
+                patch.object(cli, "pick", side_effect=lambda purpose: "seeing" if purpose == "vision" else "small"):
+            text = self.run_it("models")[0]
+            self.assertIn("small  (0.0 GB)  <- used for talking", text)
+            self.assertIn("seeing  (0.0 GB, can see)  <- used for the screen", text)
+            self.assertIn("cannot see", self.run_it("models", "use", "small", "--vision")[0])
+            self.assertEqual(self.run_it("models", "use", "Seeing", "--vision")[1], 0)
+        self.assertEqual((settings.load()["vision_model"], settings.load()["chat_model"]), ("seeing", ""))
 
     def test_the_window_opens_without_a_command(self):
         with patch.object(cli, "window", return_value=0) as window:
