@@ -267,3 +267,23 @@ class LifeTest(unittest.TestCase):
         nod = self.angles("ParamAngleY")
         self.assertLess(min(nod), -8)
         self.assertAlmostEqual(nod[-1], 0, places=1)
+
+    def test_the_eyes_arrive_before_the_head(self):
+        renderer = self.renderer()
+        renderer.look(5, -0.5)
+        for _ in range(60):
+            renderer.frame(1 / 30, 0)
+        eyes, head = self.angles("ParamEyeBallX"), self.angles("ParamAngleX")
+        self.assertGreater(eyes[5], 0.7)
+        self.assertLess(head[5], 12)
+        self.assertEqual(head, sorted(head))
+        self.assertAlmostEqual(eyes[-1], 1, places=2)
+        self.assertAlmostEqual(head[-1], 20, places=1)
+        self.assertAlmostEqual(self.angles("ParamAngleY")[-1], -10, places=1)
+
+    def test_older_avatars_use_other_names(self):
+        renderer = self.renderer("wanko", ("PARAM_ANGLE_X",))
+        renderer.look(1, 0)
+        renderer.frame(0.1, 0)
+        self.assertGreater(self.angles("PARAM_EYE_BALL_X")[0], 0)
+        self.assertGreater(self.angles("PARAM_BODY_ANGLE_X")[0], 0)

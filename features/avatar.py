@@ -201,7 +201,7 @@ def _ease(spring: np.ndarray, target, pull: float, seconds: float):
 
 
 class AvatarRenderer:
-    """A live avatar that blinks, breathes, speaks and shows moods.
+    """A live avatar that blinks, breathes, speaks, looks around and shows moods.
 
     Create, use and close every renderer in the same thread, while a QGuiApplication exists."""
 
@@ -236,8 +236,9 @@ class AvatarRenderer:
             raise AvatarError(damaged) from e
         self._model.SetScale(zoom)
         self._model.SetOffset(x, y)
-        self._mouth, self._head = np.zeros(2), np.zeros(2)
         self._old_names = "PARAM_ANGLE_X" in self._model.GetParamIds()
+        self._target, self._mouth = np.zeros(2), np.zeros(2)
+        self._eyes, self._head = np.zeros((2, 2)), np.zeros((2, 2))
 
     def set_mood(self, mood: str) -> None:
         moods = self._avatar.moods
@@ -251,7 +252,11 @@ class AvatarRenderer:
         if self._avatar.gestures:
             self._model.StartMotion("TapBody", random.choice(self._avatar.gestures), 2)
         else:
-            self._head[1] -= 12
+            self._head[1, 1] -= 12
+
+    def look(self, x: float, y: float) -> None:
+        """Turn towards a point: -1 is far left or down, 1 far right or up, (0, 0) straight ahead."""
+        self._target = np.clip((x, y), -1, 1)
 
     def frame(self, seconds: float, mouth: float) -> np.ndarray:
         """Move on by this much time and draw: (size, size, 4) bytes of red, green, blue and opacity.
@@ -273,8 +278,15 @@ class AvatarRenderer:
         return self._draw(self._mouth[0])
 
     def _turn(self, seconds: float):
-        _ease(self._head, 0, 6, seconds)
-        self._model.AddParamById("PARAM_ANGLE_Y" if self._old_names else "ParamAngleY", float(20 * self._head[0]))
+        """The eyes arrive first and the head follows."""
+        _ease(self._eyes, self._target, 16, seconds)
+        _ease(self._head, self._target, 6, seconds)
+        (eye_x, eye_y), (x, y) = self._eyes[0], self._head[0]
+        for name, value in (("ParamEyeBallX", eye_x), ("ParamEyeBallY", eye_y), ("ParamAngleX", 20 * x),
+                            ("ParamAngleY", 20 * y), ("ParamAngleZ", -20 * x * y), ("ParamBodyAngleX", 5 * x)):
+            if self._old_names:  # Wanko was made for Cubism 2, which says PARAM_ANGLE_X
+                name = re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name).upper()
+            self._model.AddParamById(name, float(value))
 
     def _draw(self, mouth: float) -> np.ndarray:
         self._context.makeCurrent(self._surface)
