@@ -511,3 +511,32 @@ class ComponentsTest(DownloadsTest):
                 install(engine)
         install(engine)
         self.assertEqual((Server.ranges, self.names()), ([0], ["gemma-4-e2b"]))
+
+    def test_eyes_are_only_listed_on_request(self):
+        self.assertEqual(self.names(vision=True), ["llama.cpp", "gemma-4-e2b", "gemma-4-e2b-eyes"])
+        for component in missing():
+            install(component)
+        self.assertEqual((self.names(), self.names(vision=True)), ([], ["gemma-4-e2b-eyes"]))
+        install(missing(vision=True)[0])
+        self.assertEqual(self.names(vision=True), [])
+        self.assertEqual((llama_server.pick("chat"), llama_server.pick("vision")), (STANDARD_CHAT[0],) * 2)
+
+    def test_the_older_chat_model_cannot_see(self):
+        self.add(f"{STANDARD_CHAT[1]}.gguf")
+        self.assertEqual(self.names(), ["llama.cpp"])
+        self.assertEqual(self.names(vision=True), ["llama.cpp", "gemma-4-e2b", "gemma-4-e2b-eyes"])
+
+    def test_eyes_go_beside_a_model_that_is_already_there(self):
+        model = self.add("elsewhere/gemma-4-E2B-it-Q4_0.gguf")
+        eyes = missing(vision=True)[-1]
+        self.assertEqual((eyes.name, eyes.dest.parent), ("gemma-4-e2b-eyes", model.parent))
+        install(eyes)
+        self.assertIsNotNone(llama_server.find_models()[STANDARD_CHAT[0]].mmproj)
+        self.assertEqual(self.names(vision=True), ["llama.cpp"])
+
+    def test_another_model_that_can_see_is_enough(self):
+        self.add("own/look-q4.gguf")
+        self.assertIn("gemma-4-e2b-eyes", self.names(vision=True))
+        self.add("own/mmproj-look-f16.gguf")
+        settings.update(chat_model="look-q4")
+        self.assertEqual(self.names(vision=True), ["llama.cpp"])

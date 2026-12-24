@@ -35,6 +35,7 @@ class Component(NamedTuple):
     sha256: str
     dest: Path  # a folder when the download is a zip
     unzip: bool = False
+    vision: bool = False  # optional, for looking at the screen
 
 
 GEMMA = "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880"
@@ -53,6 +54,11 @@ COMPONENTS = (
         2841481184, "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
         Path(MODELS_DIR, "gemma-4-e2b", "gemma-4-E2B-it-Q4_0.gguf"),
     ),
+    Component(
+        "gemma-4-e2b-eyes", "Eyes for the chat model", f"{GEMMA}/mmproj-gemma-4-E2B-it-Q8_0.gguf",
+        557368096, "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429",
+        Path(MODELS_DIR, "gemma-4-e2b", "mmproj-gemma-4-E2B-it-Q8_0.gguf"), vision=True,
+    ),
     *(Component(f"speech-{file}", "Speech recognition", f"{WHISPER}/{file}", size, sha256,
                 Path(MODELS_DIR, "faster-whisper-large-v3-turbo", file))
       for file, size, sha256 in (
@@ -65,19 +71,25 @@ COMPONENTS = (
 )
 
 
-def missing() -> list[Component]:
-    """What still has to be downloaded before Markus can listen and answer.
+def missing(vision: bool = False) -> list[Component]:
+    """What still has to be downloaded before Markus can listen and answer, or also see.
 
     The chat model is not needed when a standard one is anywhere in the models
-    folder, or when the user chose another one."""
+    folder, or when the user chose another one. Any model with eyes can see."""
     models = find_models()
     can_chat = any(name in models for name in (*STANDARD_CHAT, settings.load()["chat_model"]))
-    engine, model, *ears = COMPONENTS
+    add_eyes = vision and not any(model.mmproj for model in models.values())
+    engine, model, eyes, *ears = COMPONENTS
+    own = models.get(model.dest.stem.lower())
     needed = []
     if not _unpacked(engine):
         needed.append(engine)
-    if not can_chat:
+    if not can_chat or (add_eyes and not own):
         needed.append(model)
+    if own:  # the engine looks for the eyes beside their model
+        eyes = eyes._replace(dest=own.path.with_name(eyes.dest.name))
+    if add_eyes and not eyes.dest.exists():
+        needed.append(eyes)
     if not speech_model():
         needed += [c for c in ears if not c.dest.exists()]
     return needed
@@ -100,7 +112,7 @@ STAMP = "markus.sha256"  # beside the engine, says which download it came from
 
 def install(component: Component, on_progress=lambda done, total: None, cancelled=lambda: False) -> None:
     """Download one component and put it where Markus looks for it."""
-    _, _, url, size, sha256, dest, zipped = component
+    _, _, url, size, sha256, dest, zipped, _ = component
     if not zipped:
         return fetch(url, dest, size, sha256, on_progress, cancelled)
     archive = dest.with_name(dest.name + ".zip")
