@@ -37,6 +37,7 @@ class Avatar(NamedTuple):
     title: str
     gender: str
     face: tuple[float, float]  # the part of the figure to show: 0 is its top, 1 its lowest point
+    moods: dict[str, str]  # its own expression for each mood; a missing mood looks neutral
     size: int  # bytes to download
     moc: str  # SHA-256 of the model: the renderer ends the whole program when it reads a damaged one
 
@@ -45,15 +46,20 @@ class Avatar(NamedTuple):
 AVATARS = {
     "haru": Avatar(
         "Haru", "female", face=(-0.02, 0.19),
+        moods={"neutral": "F01", "happy": "F05", "sad": "F04", "surprised": "F06", "angry": "F03", "shy": "F07"},
         size=3240552, moc="aa59f7a3dc3b30b23b5f10afd9192ed755e4d01dc9a12442d99b972a418e2543"),
     "mao": Avatar(
         "Mao", "female", face=(0.055, 0.26),  # without most of the hat
+        moods={"neutral": "exp_01", "happy": "exp_02", "sad": "exp_05", "surprised": "exp_07", "angry": "exp_08",
+               "shy": "exp_06"},
         size=4321713, moc="ad5195b39e35e0da8ba0c825ad9cc2d60571502007f6f7d4f00963b768bb90d8"),
     "ren": Avatar(
         "Ren", "male", face=(-0.02, 0.19),
+        moods={"neutral": "exp_01", "happy": "exp_02", "sad": "exp_04", "angry": "exp_05"},
         size=2530402, moc="a9ccf7d6b2f4f16c8b13da29b9b4f34dc865ba9c8ad88a0388530e7f2d6cc533"),
     "wanko": Avatar(
         "Wanko", "neutral", face=(-0.06, 0.78),
+        moods={},
         size=717989, moc="ae474fc8f67aa7491ed39d76cfbeadf22bed1b40a7d57a7ed5fefe35107e83ad"),
 }
 
@@ -189,12 +195,12 @@ def _ease(spring: np.ndarray, target, pull: float, seconds: float):
 
 
 class AvatarRenderer:
-    """A live avatar that blinks, breathes, moves and speaks.
+    """A live avatar that blinks, breathes, speaks and shows moods.
 
     Create, use and close every renderer in the same thread, while a QGuiApplication exists."""
 
     def __init__(self, name: str, size: int):
-        avatar = AVATARS[name]
+        self._avatar = avatar = AVATARS[name]
         folder = DATA_ROOT / "avatars" / name
         if not installed(name):
             raise AvatarError(f"{avatar.title} is not downloaded yet. Download the avatar first.")
@@ -226,6 +232,13 @@ class AvatarRenderer:
         self._model.SetOffset(x, y)
         self._mouth = np.zeros(2)
 
+    def set_mood(self, mood: str) -> None:
+        moods = self._avatar.moods
+        if moods:
+            # A happy face closes its eyes. After four seconds she smiles on with open eyes.
+            self._model.SetExpression(moods["neutral"])
+            self._model.SetExpression(moods.get(mood, moods["neutral"]), 4000 if mood == "happy" else -1)
+
     def frame(self, seconds: float, mouth: float) -> np.ndarray:
         """Move on by this much time and draw: (size, size, 4) bytes of red, green, blue and opacity.
         mouth is how loud the voice is, 0 to 1."""
@@ -237,6 +250,7 @@ class AvatarRenderer:
         model.UpdateMotion(seconds)
         model.SaveParameters()
         model.UpdateBlink(seconds)  # some idle motions never blink, others doze off
+        model.UpdateExpression(seconds)
         model.UpdateBreath(seconds)
         model.UpdatePhysics(seconds)  # hair and clothes follow the head
         model.UpdatePose(seconds)

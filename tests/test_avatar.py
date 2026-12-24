@@ -14,6 +14,7 @@ import settings
 from Core.downloads import DownloadError
 from features import avatar
 from features.avatar import AVATARS, AvatarError, AvatarRenderer, _ease, _view
+from features.persona import MOODS
 from tests import DATA
 
 LIST = {"FileReferences": {
@@ -230,3 +231,18 @@ class LifeTest(unittest.TestCase):
             return np.ptp(seen[60:])
         self.assertGreater(swing(lambda t: 0.5 + 0.5 * np.sin(2 * np.pi * 5 * t)), 0.55)
         self.assertLess(swing(lambda t: 0.5 + 0.5 * np.sin(2 * np.pi * 15 * t)), 0.2)
+
+    def test_every_mood_has_a_look(self):
+        for name, one in AVATARS.items():
+            renderer = self.renderer(name)
+            for mood in MOODS:
+                self.model.reset_mock()
+                renderer.set_mood(mood)
+                shown = [call.args for call in self.model.SetExpression.call_args_list]
+                with self.subTest(name, mood=mood):
+                    self.assertLessEqual(set(one.moods), set(MOODS))
+                    if one.moods:
+                        self.assertEqual(shown[-1], (one.moods.get(mood, one.moods["neutral"]),
+                                                     4000 if mood == "happy" else -1))
+                    else:
+                        self.assertEqual(shown, [])
