@@ -7,6 +7,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 WIDE, HIGH = 4, 8  # pixels of the picture that each character stands for
 CODES = np.array(sorted(b" .'`,:;-_~\"/\\|()<>!=*coxwmHMW#%@"), np.uint8)  # strokes for lines, round ones for areas
+ACCENT = (0, 245, 212)  # the color of the ring in the window
 
 
 @lru_cache(maxsize=4)
@@ -86,3 +87,27 @@ def to_ascii(rgba: np.ndarray, rows: int, previous: np.ndarray | None = None) ->
     peak = np.maximum(colors.max(2, keepdims=True), 5)
     shine, force = np.maximum(peak, 140), np.minimum(cell((strong * opacity)[half]) / (HIGH * WIDE / 4) * 2.5, 1)
     return codes, (colors / peak * (shine + (255 - shine) * force)).astype(np.uint8)
+
+
+def _accent(colors: np.ndarray) -> np.ndarray:
+    """The same picture in shades of one color."""
+    return (colors.max(2, keepdims=True) / 255 * ACCENT).astype(np.uint8)
+
+
+def to_ansi(codes: np.ndarray, colors: np.ndarray, style: str) -> list[str]:
+    """One text per row for a terminal. Every row ends with the terminal's own color."""
+    lines = [row.tobytes().decode("ascii") for row in codes]
+    if style == "none":
+        return lines
+    if style == "mono":
+        colors = _accent(colors)
+    result = []
+    for line, row in zip(lines, (colors // 16 * 16 + 8).tolist()):  # fewer shades need fewer color changes
+        text, last = "", None
+        for char, color in zip(line, row):
+            if char != " " and color != last:
+                text += "\x1b[38;2;{};{};{}m".format(*color)
+                last = color
+            text += char
+        result.append(text + "\x1b[0m")
+    return result

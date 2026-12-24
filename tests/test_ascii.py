@@ -1,10 +1,11 @@
+import re
 import unittest
 
 import numpy as np
 from PIL import Image, ImageDraw
 
 import settings
-from features.ascii_art import to_ascii
+from features.ascii_art import ACCENT, to_ansi, to_ascii
 
 
 def face(mouth=0, eyes=True):
@@ -107,3 +108,24 @@ class AsciiTest(unittest.TestCase):
 
     def test_the_setting(self):
         self.assertEqual(settings.SETTINGS["ascii_color"].choices, ("full", "mono", "none"))
+
+
+class AnsiTest(unittest.TestCase):
+    def test_the_text_is_the_picture(self):
+        codes, colors = to_ascii(face(50), 24)
+        plain = [bytes(row).decode() for row in codes]
+        self.assertEqual(to_ansi(codes, colors, "none"), plain)
+        for style in ("full", "mono"):
+            lines = to_ansi(codes, colors, style)
+            self.assertEqual([re.sub(r"\x1b\[[\d;]*m", "", line) for line in lines], plain)
+            for line in lines:
+                self.assertTrue(line.endswith("\x1b[0m"))
+                self.assertRegex(line, r"\A[\x1b -~]*\Z")
+
+    def test_equal_colors_share_one_code(self):
+        codes = np.frombuffer(b"ab  c d", np.uint8)[None]
+        red, blue, unseen = (200, 0, 0), (0, 0, 200), (0, 99, 0)
+        colors = np.array([[red, (201, 1, 1), unseen, unseen, (202, 2, 2), unseen, blue]], np.uint8)
+        self.assertEqual(to_ansi(codes, colors, "full"), ["\x1b[38;2;200;8;8mab  c \x1b[38;2;8;8;200md\x1b[0m"])
+        bright = np.full((1, 7, 3), 255, np.uint8)
+        self.assertEqual(to_ansi(codes, bright, "mono"), to_ansi(codes, bright // 255 * np.uint8(ACCENT), "full"))
