@@ -13,7 +13,7 @@ import numpy as np
 import settings
 from Core.downloads import DownloadError
 from features import avatar
-from features.avatar import AVATARS, AvatarError, AvatarRenderer, _view
+from features.avatar import AVATARS, AvatarError, AvatarRenderer, _ease, _view
 from tests import DATA
 
 LIST = {"FileReferences": {
@@ -194,13 +194,39 @@ class LifeTest(unittest.TestCase):
 
     def test_the_next_idle_motion_starts_when_one_ends(self):
         renderer = self.renderer()
-        renderer.frame(0.03)
+        renderer.frame(0.03, 0)
         self.model.StartRandomMotion.assert_not_called()
         self.model.IsMotionFinished.return_value = True
-        renderer.frame(0.03)
+        renderer.frame(0.03, 0)
         self.model.StartRandomMotion.assert_called_once_with("Idle", 1)
 
     def test_a_long_pause_does_not_make_her_jump(self):
         renderer = self.renderer()
-        renderer.frame(60)
+        renderer.frame(60, 0)
         self.model.UpdateMotion.assert_called_once_with(0.1)
+
+    def test_the_mouth_follows_the_voice(self):
+        for rate in (15, 30, 60):
+            renderer = self.renderer()
+            for _ in range(rate):
+                renderer.frame(1 / rate, 3)
+            opening = self.mouths[2:]  # the first two pictures were for the framing
+            for _ in range(rate):
+                renderer.frame(1 / rate, -1)
+            closing = self.mouths[2 + rate:]
+            with self.subTest(rate):
+                self.assertGreater(opening[round(rate * 0.13)], 0.9)
+                self.assertLess(closing[round(rate * 0.13)], 0.1)
+                self.assertEqual(opening, sorted(opening))
+                self.assertLessEqual(opening[-1], 1)
+                self.assertGreaterEqual(closing[-1], 0)
+
+    def test_syllables_show_but_flutter_does_not(self):
+        def swing(wave):
+            mouth, seen = np.zeros(2), []
+            for step in range(180):
+                _ease(mouth, wave(step / 60), 40, 1 / 60)
+                seen.append(mouth[0])
+            return np.ptp(seen[60:])
+        self.assertGreater(swing(lambda t: 0.5 + 0.5 * np.sin(2 * np.pi * 5 * t)), 0.55)
+        self.assertLess(swing(lambda t: 0.5 + 0.5 * np.sin(2 * np.pi * 15 * t)), 0.2)

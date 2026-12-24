@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -178,8 +179,17 @@ def _view(silent: np.ndarray, speaking: np.ndarray, face: tuple[float, float]) -
     return zoom, zoom * (1 - 2 * middle / size), 1 - zoom * (1 - 2 * top / size)
 
 
+def _ease(spring: np.ndarray, target, pull: float, seconds: float):
+    """Move spring[0] towards target like a spring that never overshoots, at any frame rate.
+    spring[1] is its speed."""
+    away = spring[0] - target
+    push, fade = spring[1] + pull * away, math.exp(-pull * seconds)
+    spring[1] = (spring[1] - pull * push * seconds) * fade
+    spring[0] = target + (away + push * seconds) * fade
+
+
 class AvatarRenderer:
-    """A live avatar that blinks, breathes and moves.
+    """A live avatar that blinks, breathes, moves and speaks.
 
     Create, use and close every renderer in the same thread, while a QGuiApplication exists."""
 
@@ -214,9 +224,11 @@ class AvatarRenderer:
             raise AvatarError(damaged) from e
         self._model.SetScale(zoom)
         self._model.SetOffset(x, y)
+        self._mouth = np.zeros(2)
 
-    def frame(self, seconds: float) -> np.ndarray:
-        """Move on by this much time and draw: (size, size, 4) bytes of red, green, blue and opacity."""
+    def frame(self, seconds: float, mouth: float) -> np.ndarray:
+        """Move on by this much time and draw: (size, size, 4) bytes of red, green, blue and opacity.
+        mouth is how loud the voice is, 0 to 1."""
         seconds = min(max(seconds, 0.0), 0.1)  # after a pause, go on instead of jumping
         model = self._model
         model.LoadParameters()
@@ -228,7 +240,8 @@ class AvatarRenderer:
         model.UpdateBreath(seconds)
         model.UpdatePhysics(seconds)  # hair and clothes follow the head
         model.UpdatePose(seconds)
-        return self._draw(0)
+        _ease(self._mouth, min(max(mouth, 0.0), 1.0), 40, seconds)  # follows syllables, but does not flutter
+        return self._draw(self._mouth[0])
 
     def _draw(self, mouth: float) -> np.ndarray:
         self._context.makeCurrent(self._surface)
