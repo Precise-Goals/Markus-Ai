@@ -1,5 +1,6 @@
 """Finds and opens the apps of this computer. Only known apps, never a path or a command."""
 
+import ctypes
 import json
 import os
 import re
@@ -9,6 +10,7 @@ from typing import NamedTuple
 
 # With the full path, so a file of the same name in the current folder is never used.
 WINDOWS = os.environ.get("SystemRoot", r"C:\Windows")
+EXPLORER = WINDOWS + r"\explorer.exe"
 POWERSHELL = WINDOWS + r"\System32\WindowsPowerShell\v1.0\powershell.exe"
 LIST_COMMAND = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; ConvertTo-Json @(Get-StartApps)"
 
@@ -164,3 +166,47 @@ def _sound(text: str) -> str:
                             ("g(?=[eiy])|z", "j"), ("w", "v"), (r"([a-z])\1+", r"\1")):
         text = re.sub(spelling, sound, text)
     return re.sub("[^bdfgjklmnprstv0-9]", "", text.translate(HINDI))
+
+
+def open_app(name: str) -> str:
+    """Open the app someone means by this name. Returns the sentence to say."""
+    matches = find(name)
+    if not matches:
+        list_apps(refresh=True)  # it may have been installed since the list was read
+        matches = find(name)
+    if not matches:
+        raise AppError(f"I couldn't find an app called {' '.join(name.split())[:60]}.")
+    if len(matches) > 1:
+        raise AppError("I found more than one app with that name. Please say the full name.")
+    app = matches[0]
+    if _is_gone(app):
+        fresh = [new for new in list_apps(refresh=True) if new.name == app.name and not _is_gone(new)]
+        if not fresh:
+            raise AppError(f"{app.name} is no longer installed.")
+        app = fresh[0]
+    _start(app)
+    return f"Opening {app.name}."
+
+
+def _is_gone(app: App) -> bool:
+    """Whether Windows no longer knows this app. Explorer would start nothing and not say so."""
+    if app.custom:
+        return False
+    shell, com, item = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32"), ctypes.c_void_p()
+    ready = com.CoInitialize(None) >= 0  # every thread needs this once
+    result = shell.SHParseDisplayName(rf"shell:AppsFolder\{app.target}", None, ctypes.byref(item), 0, None)
+    com.CoTaskMemFree(item)
+    if ready:
+        com.CoUninitialize()
+    return result & 0xFFFFFFFF == 0x80070002  # file not found; any other problem is left to Explorer
+
+
+def _start(app: App):
+    """Start this app with nothing added to it, and do not wait for it."""
+    try:
+        if app.custom:
+            os.startfile(app.target, cwd=os.path.dirname(app.target))
+        else:
+            subprocess.Popen([EXPLORER, rf"shell:AppsFolder\{app.target}"])
+    except OSError as problem:
+        raise AppError(f"Windows could not open {app.name}. {problem.strerror or ''}".strip()) from None

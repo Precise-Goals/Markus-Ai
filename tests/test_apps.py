@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from features import apps
-from features.apps import AppError, find, list_apps
+from features.apps import App, AppError, find, list_apps, open_app
 
 SYSTEM = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}"
 START_MENU = {
@@ -169,3 +169,70 @@ class FindTest(AppsTest):
             "C:\\Windows\\System32\\cmd.exe", "C:\\Notepad", "cmd /c calc", "..\\Notepad", "https://discord.com",
             "shell:startup", "notepad.exe C:\\secret.txt",
         ), []))
+
+
+class OpenTest(AppsTest):
+    MENU = {**START_MENU, "Peak Lyrics": r"D:\Games\Peak Lyrics\PeakLyrics.exe"}
+
+    def setUp(self):
+        super().setUp()
+        self.popen, self.startfile, self.menu = (
+            patcher.start() for patcher in (patch("subprocess.Popen"), patch("os.startfile"), start_menu(self.MENU))
+        )
+        self.gone = patch.object(apps, "_is_gone", return_value=False).start()
+        self.addCleanup(patch.stopall)
+
+    def assert_nothing_started(self):
+        self.popen.assert_not_called()
+        self.startfile.assert_not_called()
+
+    def test_opens_a_start_menu_app(self):
+        for said, name in (("chrome kholo", "Google Chrome"), ("peak lyrics", "Peak Lyrics")):
+            self.popen.reset_mock()
+            self.assertEqual(open_app(said), f"Opening {name}.")
+            self.popen.assert_called_once_with([apps.EXPLORER, "shell:AppsFolder\\" + self.MENU[name]])
+        self.startfile.assert_not_called()
+
+    def test_opens_a_file_the_user_added(self):
+        apps._start(App("Tool", r"D:\Tools\tool.exe", custom=True))
+        self.startfile.assert_called_once_with(r"D:\Tools\tool.exe", cwd=r"D:\Tools")
+        self.popen.assert_not_called()
+
+    def test_free_text_starts_nothing(self):
+        for said in ("spotify", r"C:\Windows\System32\cmd.exe", "calculator & del *", "chrome https://example.com",
+                     "shell:AppsFolder\\Chrome", ""):
+            with self.subTest(said), self.assertRaisesRegex(AppError, "I couldn't find an app called"):
+                open_app(said)
+        self.assert_nothing_started()
+
+    def test_finds_an_app_installed_a_moment_ago(self):
+        list_apps()
+        with start_menu({"Spotify": "Spotify"}):
+            self.assertEqual(open_app("spotify"), "Opening Spotify.")
+
+    def test_an_app_that_was_removed_or_replaced(self):
+        list_apps()
+        self.gone.side_effect = lambda app: app.target == "Chrome"
+        with start_menu({"Google Chrome": "Chrome.New"}):
+            self.assertEqual(open_app("chrome"), "Opening Google Chrome.")
+            self.popen.assert_called_once_with([apps.EXPLORER, r"shell:AppsFolder\Chrome.New"])
+        self.popen.reset_mock()
+        self.gone.side_effect = None
+        self.gone.return_value = True
+        with self.assertRaisesRegex(AppError, "Google Chrome is no longer installed"):
+            open_app("chrome")
+        self.assert_nothing_started()
+
+    def test_windows_knows_which_apps_are_gone(self):
+        patch.stopall()
+        self.assertTrue(apps._is_gone(apps.App("Nope", "Markus.Test.Nope!App")))
+        self.assertFalse(apps._is_gone(apps.App("File Explorer", "Microsoft.Windows.Explorer")))
+        with patch("ctypes.WinDLL") as library:  # any other problem says nothing about the app
+            library.return_value.CoInitialize.return_value = 0
+            library.return_value.SHParseDisplayName.return_value = 0x80070003 - 2 ** 32
+            self.assertFalse(apps._is_gone(apps.App("Foo", "Foo.App")))
+
+    def test_says_when_windows_refuses(self):
+        self.popen.side_effect = PermissionError(13, "Access is denied")
+        with self.assertRaisesRegex(AppError, "could not open Google Chrome. Access is denied"):
+            open_app("chrome")
