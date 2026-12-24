@@ -10,7 +10,7 @@ from Core.downloads import DownloadError, add_model, install, missing
 from Core.llama_server import find_models
 from ui import theme
 from ui.downloads import DownloadPanel, Part
-from ui.fields import Choice, Note
+from ui.fields import Choice, Note, not_saved
 from ui.section import Section
 
 
@@ -81,7 +81,9 @@ class Models(Section):
     def _use_folder(self, folder: str):
         try:
             s = settings.update(models_dir=folder)
-        except (ValueError, OSError) as problem:
+        except ValueError as problem:
             return self.folder_note.say(str(problem).replace("models_dir", "The folder for models"), problem=True)
+        except OSError as problem:
+            return self.folder_note.say(not_saved(problem), problem=True)
         self.folder_note.say("Restart Markus to use this folder. Models in the old one stay where they are.")
         self.saved.emit(s)

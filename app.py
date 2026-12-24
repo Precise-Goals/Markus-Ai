@@ -21,6 +21,7 @@ import os
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 from contextlib import suppress
 from typing import List, Optional
@@ -43,6 +44,8 @@ from PyQt6.QtWidgets import (
 import settings
 from config import ASSETS_DIR, MODELS_DIR
 from ui import theme
+from ui.fields import not_saved
+from ui.notices import Notices
 from ui.settings_page import SettingsPage
 from ui.talk import TalkPage
 from ui.titlebar import TitleBar
@@ -259,6 +262,7 @@ class CoreThread(QThread):
     """Runs the conversation beside the window. Its events arrive as a signal, in the window's thread."""
 
     event = pyqtSignal(str, object)
+    failed = pyqtSignal()
 
     def __init__(self):
         super().__init__()
@@ -272,6 +276,7 @@ class CoreThread(QThread):
             self.core.start()
         except Exception as e:
             self.event.emit("error", f"Markus could not start ({e}). Close this window, then open it again.")
+            self.failed.emit()
 
     def stop(self):
         """End everything within two seconds. A model that is still loading does not hold the program up."""
@@ -649,13 +654,16 @@ class MarkusWindow(QWidget):
         self.setMouseTracking(True)
 
         self.core = CoreThread()
-        self.title_bar, self.pages = TitleBar(self), QStackedWidget()
+        self.title_bar, self.notices, self.pages = TitleBar(self), Notices(), QStackedWidget()
         self.talk, self.settings_page = TalkPage(), SettingsPage(self.core)
         self.title_bar.settings_clicked.connect(self.toggle_settings)
         self.title_bar.theme_clicked.connect(self.toggle_theme)
         self.settings_page.closed.connect(self.toggle_settings)
         self.settings_page.saved.connect(self.apply)
         self.core.event.connect(self.talk.on_event)
+        self.core.event.connect(self._on_event)
+        self.core.failed.connect(self.talk.ended)
+        self.talk.face.failed.connect(lambda problem: self.notices.check("face", problem))
         self.core.event.connect(self.settings_page.preview.on_event)
         for page in (self.talk, self.settings_page):
             self.pages.addWidget(page)
@@ -667,7 +675,11 @@ class MarkusWindow(QWidget):
         lines.setContentsMargins(0, 0, 0, 0)
         lines.setSpacing(0)
         lines.addWidget(self.title_bar)
-        lines.addWidget(self.pages)
+        around = QVBoxLayout()
+        around.setContentsMargins(24, 8, 24, 0)
+        around.addWidget(self.notices)
+        lines.addLayout(around)
+        lines.addWidget(self.pages, 1)
         frame = QVBoxLayout(self)
         frame.setContentsMargins(BORDER, BORDER, BORDER, BORDER)
         frame.addWidget(inside)
@@ -698,6 +710,14 @@ class MarkusWindow(QWidget):
         self.setStyleSheet(theme.style_sheet(theme.colors(s)))
         for part in (self.title_bar, self.talk, self.settings_page):
             part.apply(s)
+        if s["mode"] == "ring" or not self.talk.face.broken:
+            self.notices.check("face", "")
+
+    def _on_event(self, kind: str, value):
+        if kind == "error":
+            self.notices.report(value)
+        elif kind == "state" and self.core.core.memory:
+            self.notices.check("memory", self.core.core.memory.problem)
 
     def _read_soon(self, _):
         self._changed.start()
@@ -705,6 +725,7 @@ class MarkusWindow(QWidget):
     def _read_settings(self):
         """Take over what the terminal, or the user with an editor, changed."""
         self._watcher.addPath(str(settings.SETTINGS_FILE))  # a replaced file is a new one, which nobody watches yet
+        self.notices.check("settings", settings.problem())
         s = settings.load()
         if s != self._shown:
             self.apply(s)
@@ -739,7 +760,10 @@ class MarkusWindow(QWidget):
         (self.settings_page.names if opening else self.pages.currentWidget()).setFocus()
 
     def toggle_theme(self):
-        self.apply(settings.update(theme="light" if settings.load()["theme"] == "dark" else "dark"))
+        try:
+            self.apply(settings.update(theme="light" if settings.load()["theme"] == "dark" else "dark"))
+        except OSError as problem:
+            self.notices.report(not_saved(problem))
 
     # ---- keys and mouse -----------------------------------------------------
 
@@ -797,6 +821,13 @@ def main() -> int:
     app.setStyle("Fusion")  # follows the style sheet everywhere
     theme.use_font(app)
     window = MarkusWindow()
+
+    def unexpected(kind, problem, trace):
+        """PyQt would end the program without a word."""
+        traceback.print_exception(kind, problem, trace)
+        window.core.event.emit("error", f"Something went wrong: {problem or kind.__name__}")
+
+    sys.excepthook = unexpected
     window.show()
     code = app.exec()
     if window.core.isRunning() or threading.active_count() > 1:

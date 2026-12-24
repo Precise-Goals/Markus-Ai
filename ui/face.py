@@ -198,8 +198,12 @@ class Face(QStackedWidget):
         self.ring.set_theme(s["theme"] == "dark")
         self.portrait.show_avatar(pick(s), calm(s), s["ascii_color"] if s["mode"] == "ascii" else "",
                                   s["theme"] == "dark")
-        ring = s["mode"] == "ring" or self.portrait._wanted == self._broken
-        self.setCurrentWidget(self.ring if ring else self.portrait)
+        self.setCurrentWidget(self.ring if s["mode"] == "ring" or self.broken else self.portrait)
+
+    @property
+    def broken(self) -> bool:
+        """The avatar the user wants cannot be shown."""
+        return self._broken is not None and self.portrait._wanted == self._broken
 
     def retry(self, s: dict):
         """After a download."""

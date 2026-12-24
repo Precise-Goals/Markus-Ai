@@ -599,7 +599,7 @@ class FakeCore:
         FakeCore.made = self
         self.on_event, self.asked, self.over = on_event, [], threading.Event()
         self._turn = threading.Lock()
-        self.memory, self.voice, self.ear, self.brain = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        self.memory, self.voice, self.ear, self.brain = MagicMock(problem=""), MagicMock(), MagicMock(), MagicMock()
 
     def start(self):
         self.on_event("state", "STANDBY")
@@ -717,6 +717,67 @@ class FrameTest(WindowTest):
         self.assertEqual(name.text(), "Sol")
         QTest.keyClick(name, Qt.Key.Key_Return)
         self.assertEqual((settings.load()["ai_name"], settings.load()["persona"]), ("Sol", "witty"))
+
+    def test_errors_are_shown_until_they_are_dismissed(self):
+        window = self.open()
+        notices = window.notices
+        self.assertFalse(notices.isVisible())
+        for problem in ("The engine stopped.", "No sound could be played.", "The engine stopped."):
+            FakeCore.made.on_event("error", problem)
+        wait(self, lambda: notices.text.text() == "The engine stopped.")
+        self.assertEqual(notices.more.text(), "1 more")
+        notices.dismiss()
+        self.assertEqual((notices.text.text(), notices.more.isVisible()), ("No sound could be played.", False))
+        notices.dismiss()
+        self.assertFalse(notices.isVisible())
+
+    def test_an_error_does_not_split_the_answer(self):
+        window = self.open()
+        for event in (("word", "Good"), ("error", "I can't hear you."), ("word", " morning")):
+            FakeCore.made.on_event(*event)
+        wait(self, lambda: window.talk.words.toPlainText() == "Hello.\nGood morning")
+
+    def test_a_core_that_cannot_start_is_explained(self):
+        with patch.object(FakeCore, "start", side_effect=OSError("no space left")):
+            window = app.MarkusWindow()
+            self.addCleanup(window.close)
+            window.show()
+            wait(self, lambda: window.talk.status.text() == "Luna is not running")
+        self.assertIn("could not start (no space left)", window.notices.text.text())
+
+    def test_an_avatar_that_cannot_be_shown_is_explained_until_it_is_solved(self):
+        with patch.object(face, "AvatarRenderer", side_effect=AvatarError("Haru is not installed.")):
+            window = self.open()
+            wait(self, lambda: "Haru is not installed." in window.notices.text.text())
+        window.notices.dismiss()
+        window.apply(settings.load())
+        self.assertFalse(window.notices.isVisible(), "a dismissed problem came back")
+        window.apply(settings.update(mode="ring"))
+        self.assertFalse(window.notices.isVisible())
+
+    def test_a_damaged_settings_file_is_named_until_it_is_repaired(self):
+        window = self.open()
+        QTest.qWait(150)
+        settings.SETTINGS_FILE.write_text("{broken", "utf-8")
+        wait(self, lambda: "settings.json is damaged" in window.notices.text.text())
+        settings.SETTINGS_FILE.write_text("{}", "utf-8")
+        wait(self, lambda: not window.notices.isVisible())
+
+    def test_a_memory_that_cannot_be_used_is_reported_once(self):
+        window = self.open()
+        FakeCore.made.memory.problem = "I can't use my memory."
+        FakeCore.made.on_event("state", "THINKING")
+        wait(self, lambda: window.notices.text.text() == "I can't use my memory.")
+        window.notices.dismiss()
+        FakeCore.made.on_event("state", "LISTENING")
+        QTest.qWait(50)
+        self.assertFalse(window.notices.isVisible())
+
+    def test_a_theme_that_cannot_be_saved_is_reported(self):
+        window = self.open()
+        with patch.object(settings, "update", side_effect=PermissionError(13, "Access is denied")):
+            window.toggle_theme()
+        self.assertIn("could not be saved (Access is denied)", window.notices.text.text())
 
     def test_every_border_resizes(self):
         window = self.open()

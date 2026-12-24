@@ -9,7 +9,7 @@ import settings
 from config import older_copies
 from features.persona import remember
 from ui import theme
-from ui.fields import Note
+from ui.fields import Note, not_saved
 from ui.job import Job
 from ui.section import Section
 
@@ -88,8 +88,7 @@ class Facts(QWidget):
         except ValueError as problem:
             self.note.say(str(problem).replace("facts", "This list"), problem=True)
         except OSError as problem:
-            self.note.say(f"This could not be saved ({problem.strerror}). Close other programs that use "
-                          f"{settings.DATA_ROOT}, then try again.", problem=True)
+            self.note.say(not_saved(problem), problem=True)
         else:
             self.saved.emit(settings.load())
 

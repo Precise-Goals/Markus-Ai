@@ -8,6 +8,11 @@ from PyQt6.QtWidgets import (QButtonGroup, QComboBox, QHBoxLayout, QLabel, QLine
 import settings
 
 
+def not_saved(problem: OSError) -> str:
+    return (f"This could not be saved ({problem.strerror}). Close other programs that use "
+            f"{settings.DATA_ROOT}, then try again.")
+
+
 class Note(QLabel):
     """A line of help, or what went wrong. It takes no room while it is empty."""
 
@@ -191,8 +196,7 @@ class Field(QWidget):
         except ValueError as problem:
             return self._say(str(problem).replace(self.key, self._title))
         except OSError as problem:
-            return self._say(f"This could not be saved ({problem.strerror}). Close other programs that use "
-                             f"{settings.DATA_ROOT}, then try again.")
+            return self._say(not_saved(problem))
         self._value = s[self.key]
         self.control.show_value(self._value)
         self._say()

@@ -62,6 +62,8 @@ def style_sheet(c: dict) -> str:
     QLabel#field, QLabel#brand {{ font-weight: 500; }}
     QLabel#problem {{ color: {c['danger']}; }}
 
+    QFrame#notice {{ background: {c['panel']}; border: 1px solid {c['danger']}; border-radius: 10px; }}
+
     QPushButton {{ background: {c['panel']}; border: 2px solid {c['line']}; border-radius: 18px;
                    padding: 6px 16px; font-weight: 500; }}
     QPushButton:hover {{ border-color: {c['edge']}; }}

@@ -208,6 +208,11 @@ class TalkPage(QWidget):
         """She stopped listening after a long silence."""
         return self._awake and self._state == "STANDBY"
 
+    def ended(self):
+        """The conversation could not start."""
+        self._awake = False
+        self.status.setText(f"{self._name} is not running")
+
     def _show_state(self):
         doing = STATES[self._state] if self._awake else "waking up"
         self.status.setText(f"{self._name} is {doing}{'. Press Space to talk' if self.resting else ''}")
