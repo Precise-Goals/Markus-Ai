@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 import settings
 from config import MODELS_DIR
 from Core import downloads, llama_server
-from Core.downloads import DownloadError, fetch, install, missing
+from Core.downloads import DownloadError, add_model, fetch, install, missing
 from Core.llama_server import STANDARD_CHAT
 from speech import speech_to_text
 from tests import DATA
@@ -563,3 +563,37 @@ class ComponentsTest(DownloadsTest):
         with patch.object(settings, "update", side_effect=PermissionError(13, "Access is denied")):
             with self.assertRaisesRegex(DownloadError, "cannot write to .*Access is denied"):
                 install(self.components["gemma-4-e2b"])
+
+    def test_a_model_elsewhere_is_added_once(self):
+        file = Path(tempfile.mkdtemp(dir=DATA), "My Model-Q4.gguf").resolve()
+        file.write_bytes(b"GGUF...")
+        for path in (str(file), f' "{file}" '):
+            self.assertEqual(add_model(path), "my model-q4")
+        self.assertEqual(settings.load()["model_files"], [str(file)])
+        self.assertEqual(llama_server.find_models()["my model-q4"].path, file)
+
+    def test_a_model_in_the_models_folder_needs_no_entry(self):
+        self.assertEqual(add_model(str(self.add("a/tiny.gguf"))), "tiny")
+        self.assertEqual(settings.load()["model_files"], [])
+
+    def test_files_that_cannot_be_added(self):
+        self.add("tiny.gguf")
+        other = Path(tempfile.mkdtemp(dir=DATA))
+        for name, content, reason in (
+            ("gone.gguf", None, "cannot open .*gone.gguf.*Check the path"),
+            (".", None, "cannot open .*Check the path"),
+            ("notes.gguf", b"hello", "notes.gguf is not a GGUF model. Choose"),
+            ("empty.gguf", b"", "not a GGUF model"),
+            ("tiny-mmproj-f16.gguf", b"GGUF", "lets a model see. Keep it in the same folder"),
+            ("tiny.gguf", b"GGUF", "already another model called tiny. Rename"),
+        ):
+            with self.subTest(name):
+                if content is not None:
+                    (other / name).write_bytes(content)
+                with self.assertRaisesRegex(DownloadError, reason):
+                    add_model(str(other / name))
+        self.assertEqual(settings.load()["model_files"], [])
+        settings.update(model_files=["gone.gguf"] * 30)
+        (other / "one-more.gguf").write_bytes(b"GGUF")
+        with self.assertRaisesRegex(DownloadError, "at most 30 entries"):
+            add_model(str(other / "one-more.gguf"))

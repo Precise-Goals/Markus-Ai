@@ -24,7 +24,7 @@ STOPPED = "Download stopped. Start it again to continue where it left off."
 
 
 class DownloadError(Exception):
-    """The download did not finish. The message is a sentence for the user."""
+    """A file could not be downloaded or added. The message is a sentence for the user."""
 
 
 class Component(NamedTuple):
@@ -139,6 +139,32 @@ def _forget_lost_choice(key: str):
     if chosen and not (model and (model.mmproj or key == "chat_model")):
         with _explained(settings.DATA_ROOT):
             settings.update(**{key: ""})
+
+
+def add_model(path: str) -> str:
+    """Remember a GGUF file outside the models folder. Returns the model's name."""
+    file = Path(path.strip(' "')).resolve()  # Windows copies a path with quotes
+    try:
+        with open(file, "rb") as data:
+            start = data.read(4)
+    except OSError as e:
+        raise DownloadError(f"Markus cannot open {file} ({e.strerror}). Check the path, then try again.") from e
+    if start != b"GGUF":
+        raise DownloadError(f"{file.name} is not a GGUF model. Choose a file that ends in .gguf.")
+    name = file.stem.lower()
+    if "mmproj" in name:
+        raise DownloadError(f"{file.name} is only the part that lets a model see. Keep it in the same folder as its "
+                            "model, then add the model.")
+    known = find_models().get(name)
+    if known and not known.path.samefile(file):
+        raise DownloadError(f"There is already another model called {name}. Rename your file, then add it again.")
+    if not known:
+        try:
+            with _explained(settings.DATA_ROOT):
+                settings.update(model_files=[*settings.load()["model_files"], str(file)])
+        except ValueError as e:  # the path is too long, or there are too many
+            raise DownloadError(str(e)) from e
+    return name
 
 
 def _unpacked(component: Component) -> bool:
