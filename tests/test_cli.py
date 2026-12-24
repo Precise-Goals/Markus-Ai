@@ -1,6 +1,7 @@
 import contextlib
 import io
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import cli
@@ -41,12 +42,33 @@ class CliTest(unittest.TestCase):
             (("settings", "persona", "evil"), "one of"),
             (("settings", "voise"), "no setting called voise"),
             (("settings", "facts", "x"), "markus-ai memory"),
+            (("memory", "forget", "seven"), "no fact number"),
         ):
             text, code = self.run_it(*words)
             self.assertIn(reason, text)
             self.assertNotIn("Traceback", text)
             self.assertEqual(code, 1, words)
         self.assertFalse(settings.SETTINGS_FILE.exists())
+
+    def test_facts(self):
+        self.run_it("memory", "add", "Likes", "green", "tea")
+        self.assertEqual(settings.load()["facts"], ["Likes green tea"])
+        with patch.object(cli, "_vault") as vault:
+            vault().count.return_value = 2
+            vault().recent.return_value = ["new", "old"]
+            text = self.run_it("memory")[0]
+        self.assertIn("1. Likes green tea", text)
+        self.assertLess(text.index("old"), text.index("new"))
+        self.assertIn("Forgotten: Likes green tea", self.run_it("memory", "forget", "1")[0])
+
+    def test_erasing_needs_a_yes(self):
+        with patch.object(cli, "_vault") as vault:
+            self.run_it("memory", "erase", typed=["n"])
+            vault().erase.assert_not_called()
+            self.run_it("memory", "erase", typed=["y"])
+            vault().erase.assert_called_once()
+            with patch.object(cli, "older_copies", return_value=[Path("D:/old/chroma_db")]):
+                self.assertIn("chroma_db", self.run_it("memory", "erase", "--yes")[0])
 
     def test_the_window_opens_without_a_command(self):
         with patch.object(cli, "window", return_value=0) as window:

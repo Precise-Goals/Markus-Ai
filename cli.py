@@ -4,7 +4,7 @@ import argparse
 import sys
 
 import settings
-from config import adopt_old_data
+from config import adopt_old_data, older_copies
 
 def show_settings(args):
     rule = settings.SETTINGS.get(args.key)
@@ -31,10 +31,49 @@ def _shown(value) -> str:
     return str(value) or "(empty)"
 
 
+def memory(args):
+    from features.persona import forget, remember
+
+    if args.action == "add":
+        print(f"Remembered: {remember(' '.join(args.words))}")
+    elif args.action == "forget":
+        print(f"Forgotten: {forget(int(args.words[0]) if args.words and args.words[0].isdigit() else 0)}")
+    elif args.action in ("on", "off"):
+        settings.update(memory=args.action == "on")
+        print(f"Memory of past conversations is {args.action}.")
+    elif args.action == "erase":
+        if args.yes or _confirm("Erase every past conversation? This cannot be undone."):
+            _vault().erase()
+            print("Every past conversation is erased. A Markus that is open now still knows its current talk until "
+                  "you close it.\nWhat you asked me to remember is kept. Remove it with: markus-ai memory forget <number>")
+            for copy in older_copies():
+                print(f"An older version kept its own copy. Delete it yourself if you do not need it: {copy}")
+    else:
+        s = settings.load()
+        print(f"Memory of past conversations is {'on' if s['memory'] else 'off'}.")
+        print("What I always remember about you:" if s["facts"] else "You have not asked me to remember anything yet.")
+        for number, fact in enumerate(s["facts"], 1):
+            print(f"  {number}. {fact}")
+        vault = _vault()
+        print(f"Past conversations: {vault.count()}")
+        for text in reversed(vault.recent(args.last)):
+            print("  " + text.replace("\n", "\n  "))
+
+
+def _vault():
+    from Core.memory_vault import MarkusMemory
+
+    return MarkusMemory()
+
+
 def window(args):
     from app import main as open_window
 
     return open_window()
+
+
+def _confirm(question: str) -> bool:
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -42,15 +81,23 @@ def _parser() -> argparse.ArgumentParser:
     parser.set_defaults(run=window)
     commands = parser.add_subparsers(title="commands", dest="command", metavar="")
 
-    def command(name, run, help):
+    def command(name, run, help, actions=(), words=""):
         sub = commands.add_parser(name, help=help, description=help)
         sub.set_defaults(run=run)
+        if actions:
+            sub.add_argument("action", nargs="?", default=actions[0], choices=actions, help=" | ".join(actions), metavar="action")
+        if words:
+            sub.add_argument("words", nargs="*", help=words)
         return sub
 
     command("window", window, "open the window")
     sub = command("settings", show_settings, "show or change settings")
     sub.add_argument("key", nargs="?", help="one setting, for example persona")
     sub.add_argument("value", nargs="*", help="its new value")
+    sub = command("memory", memory, "what your companion remembers",
+                  ("show", "add", "forget", "on", "off", "erase"), "the fact to add, or its number to forget")
+    sub.add_argument("--last", type=int, default=5, metavar="N", help="how many past conversations to show")
+    sub.add_argument("--yes", action="store_true", help="erase without asking")
     return parser
 
 
