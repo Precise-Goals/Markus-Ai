@@ -1,16 +1,11 @@
-"""
-Web Search Feature for Markus
-=============================
-Triggers ONLY when a user query explicitly begins with 'search ...' or 'markus search ...'
-Fetches real-time search snippets and summarizes them cleanly.
-"""
+"""Reads short text snippets from a web search."""
 
 import html
 import http.client
 import re
 import urllib.parse
 import urllib.request
-from typing import List, Optional
+from typing import List
 
 
 class SearchError(Exception):
@@ -68,18 +63,3 @@ def perform_web_search(query: str, max_results: int = 4) -> List[str]:
     if not cleaned_snippets:
         raise SearchError(f"I found no clear results for {clean_query}.")
     return cleaned_snippets
-
-
-def extract_search_query(text: str) -> Optional[str]:
-    """
-    Detects if query starts with 'search' or 'markus search' / 'markus, search'.
-    Returns the stripped search target if matched, else None.
-    """
-    pattern = re.compile(
-        r"^(?:hey\s+markus[,\s]+|markus[,\s]+)?(?:please\s+)?search(?:\s+for|\s+online|\s+the\s+web\s+for)?\s+(.+)$",
-        re.IGNORECASE,
-    )
-    m = pattern.match(text.strip())
-    if m:
-        return m.group(1).strip()
-    return None

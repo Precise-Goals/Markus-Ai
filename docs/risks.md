@@ -17,7 +17,6 @@ breaks a main feature. **Medium** gives wrong or confusing results.
 | R8 | High | Startup and AI errors are never shown | `app.py:746,1441`, `Core/brain_engine.py:154` | Connect `status_update`; report brain errors | Read |
 | R9 | High | Profile and memory files are tracked in a **public** repository | `jarvis_memory/`, `config/user_profile.json`, `data/memory.txt` | `git rm --cached` and ignore them | Tested |
 | R10 | High | README commands are not wired into the running app | `main.py:177`, `markus_core.py:107` | Move them into `MarkusCore` | Read |
-| R11 | Medium | "battery" or "storage" in any question returns system status | `features/router.py:39,41` | Match full requests only | Tested |
 | R12 | Medium | Follow-up questions lack recent chat history | `Core/brain_engine.py:128` | Send the last few turns within the token limit | Read |
 | R13 | Medium | Cancel then Resume can run two downloads on one file | `app.py:1114,1136` | Wait for the old worker to stop | Read |
 | R14 | Medium | The memory guard cannot see Qwen or Whisper usage | `sysutils/guardian.py` | Remove it or read `nvidia-smi` | Read |
@@ -48,4 +47,5 @@ prefix, so "quite a nice day" would shut Markus down.
 
 ## Closed
 
-None yet.
+- **R11:** "battery" or "storage" in any question returned system status. The model now picks the
+  tool (`Core/tools.py`), so these words no longer matter.

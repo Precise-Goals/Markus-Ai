@@ -68,7 +68,6 @@ hiddenimports = [
     "Core.brain_engine",
     "Core.memory_vault",
     "Core.LLM",
-    "features.router",
     "features.web_search",
     "features.greetings",
     "features.deep_listening",

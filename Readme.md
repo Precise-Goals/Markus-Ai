@@ -60,7 +60,8 @@ Markus/
 │   ├── speech_to_text.py       # Whisper large-v3-turbo with Anti-Hallucination Guard
 │   └── text_to_speech.py       # Persistent gapless OutputStream playback
 ├── features/
-│   ├── router.py               # Module 2: MarkusRouter (Cognitive Intent & Tool Gating)
+│   ├── apps.py                 # Finds and opens installed apps by name
+│   ├── vision.py               # One picture of the screen, in memory only
 │   ├── web_search.py           # Real-Time Zero-Dependency Web Search Engine
 │   ├── deep_listening.py       # Multi-turn dictation buffer for long explanations
 │   └── greetings.py            # Dynamic time-of-day contextual greeting generator
@@ -88,12 +89,13 @@ Markus/
   - Automatic language switching: English, Hindi, and code-switched Hinglish.
   - **Anti-Hallucination Guard:** Enforces `compression_ratio_threshold=2.4`, `repetition_penalty=1.15`, `no_speech_threshold=0.6`, and trailing duplicate filtering to eliminate repetitive token loops (e.g., *"the, the, the"*).
 
-### Module 2: The Cognitive Router (`MarkusRouter`)
-- **File:** `features/router.py`
+### Module 2: Tools
+- **File:** `Core/tools.py`
 - **Capabilities:**
-  - Evaluates user transcripts *before* hitting the LLM.
-  - **Native Hardware Diagnostics (Instant Bypass):** Queries for *"system status"*, *"battery"*, *"cpu usage"*, *"ram usage"*, *"storage"* execute via Python `psutil` in $<2\text{ ms}$, bypassing the LLM entirely.
-  - **Web Search Trigger:** Detects queries starting with `"search ..."` or `"markus search ..."` and routes to `WebSearchPlugin`.
+  - The model picks one tool for each request, in English, Hindi or Hinglish.
+  - **Open apps:** `features/apps.py` opens installed apps, and files the user added, by name only.
+  - **System status:** battery, processor, memory, graphics card and free disk space, without the model.
+  - **Web search** and **looking at the screen:** the model answers from what was found or seen.
 
 ### Module 3: The Memory Vault (`MarkusMemory`)
 - **File:** `Core/memory_vault.py`
@@ -130,9 +132,9 @@ Markus/
 
 | Trigger Phrase | Behavior | Routing Path |
 | :--- | :--- | :--- |
-| `"search [topic]"` | Searches the live web for fresh snippets, summarizes via Brain, and speaks answer | Cognitive Router $\to$ `WebSearchPlugin` $\to$ Brain |
-| `"system status"` | Instant readout of CPU, RAM, Disk, and GTX 1650 Ti VRAM status | Cognitive Router $\to$ `SystemMetricsPlugin` (Instant) |
-| `"battery"` / `"battery level"` | Instant battery percentage and charging status | Cognitive Router $\to$ `SystemMetricsPlugin` (Instant) |
+| `"search [topic]"` | Searches the live web for fresh snippets, summarizes via Brain, and speaks answer | `web_search` $\to$ Brain |
+| `"system status"` | Instant readout of CPU, RAM, Disk, and GTX 1650 Ti VRAM status | `system_status` |
+| `"battery"` / `"battery level"` | Instant battery percentage and charging status | `system_status` |
 | `"Listen carefully"` | Disables turn pause; buffers long multi-sentence dictations | `DeepListeningManager` (Multi-Turn Buffer) |
 | `"remember that don't forget it"` | Concludes deep listening session and commits buffer to long-term memory | `DeepListeningManager` $\to$ `data/memory.txt` |
 | `"remember [fact]"` / `"note [fact]"` | Saves explicit note to memory database | `MarkusMemory` $\to$ `data/memory.txt` |

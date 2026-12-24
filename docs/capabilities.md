@@ -9,10 +9,12 @@ to [risks.md](risks.md).
 Microphone
   -> noise gate + Silero VAD       speech/speech_to_text.py
   -> Whisper large-v3-turbo        speech/speech_to_text.py
-  -> router                        features/router.py
-       |- system status            -> spoken directly
-       |- "search ..."             -> DuckDuckGo results -> Qwen
-       `- anything else            -> ChromaDB lookup    -> Qwen
+  -> the model picks a tool        Core/tools.py
+       |- open_app                 -> features/apps.py    -> spoken directly
+       |- system_status            -> spoken directly
+       |- web_search               -> DuckDuckGo results  -> the model answers
+       |- look_at_screen           -> features/vision.py  -> the model answers
+       `- anything else            -> ChromaDB lookup     -> the model answers
   -> Edge TTS, sentence by sentence   speech/voice_layer.py
   -> interaction log + ChromaDB       Core/memory_vault.py
 ```
@@ -30,8 +32,10 @@ Microphone
 | Local answers with Qwen 2.5 1.5B | Working from source | Expected to fail in the `.exe` (R4). No chat history is sent (R12) |
 | Spoken replies | Working, online only | Text goes to Microsoft; silent without internet (R7) |
 | Hindi voice selection | Working | Chosen when the text contains Devanagari |
-| Web search | Working from source, online only | Must start with "search". Reads DuckDuckGo HTML, so a page change can break it |
-| CPU, RAM, disk, battery status | Partial | Also catches unrelated questions (R11). The GPU figure is not real usage (R14) |
+| Web search | Working from source, online only | The model decides when to search. Reads DuckDuckGo HTML, so a page change can break it, and DuckDuckGo sometimes refuses automatic searches |
+| CPU, RAM, disk, battery status | Working | Read when the model picks this tool |
+| Opening apps by name | Working | Installed apps and files the user added; asks when two fit |
+| Looking at the screen | Working with a vision model | One picture of the active monitor, never saved |
 | Long-term recall | Working | Similarity search over past exchanges; stores the first 120 characters of a reply |
 | Self-knowledge | Working | Indexes the main README, including its outdated claims |
 | Sleep after silence, wake on key press | Working | About 9 seconds of silence; any key wakes it |

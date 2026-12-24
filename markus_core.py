@@ -10,7 +10,7 @@ VRAM Budget     : Brain <= 1.3 GB | Voice <= 1.2 GB | Ear <= 450 MB | Headroom >
 Operating Paradigm: 100% Offline, Zero-Cloud, Asynchronous Producer-Consumer Pipeline
 Modules:
   - Module 1: MarkusEar      (Audio Capture, Silero VAD, Multilingual STT)
-  - Module 2: MarkusRouter   (Fast Intent Interceptor & Local Native Commands)
+  - Module 2: Tools          (The model picks one, Core/tools.py runs it)
   - Module 3: MarkusMemory   (Dual-Bank ChromaDB Vector Vault & Auto-Logger)
   - Module 4: MarkusBrain    (Qwen-2.5-1.5B GGUF Real-Time Clean Token Streamer)
   - Module 5: MarkusVoice    (Sentence-Streaming Expressive Audio Synthesizer)
@@ -25,8 +25,8 @@ from typing import Optional
 import settings
 from Core.brain_engine import MarkusBrain
 from Core.memory_vault import MarkusMemory
+from Core.tools import Result, ToolError, run
 from features.greetings import greeting
-from features.router import MarkusRouter
 from speech.listen_layer import MarkusEar
 from speech.voice_layer import MarkusVoice
 from sysutils.guardian import gpu_memory
@@ -50,10 +50,6 @@ class MarkusCore:
         # 2. Initialize Memory Vault (Dual-Bank ChromaDB)
         safe_print("[Core ⚙️] Initializing Dual-Bank ChromaDB Memory Vault...")
         self.memory = MarkusMemory()
-
-        # 3. Initialize Cognitive Router (Native System Tools ahead of LLM)
-        safe_print("[Core ⚙️] Initializing Cognitive Intent Router...")
-        self.router = MarkusRouter()
 
         self.brain = MarkusBrain()
 
@@ -94,7 +90,7 @@ class MarkusCore:
     def _on_speech_heard(self, transcript: str):
         """
         Non-blocking dispatch routing user speech:
-          1. Cognitive Router (bypasses LLM for native metrics/status)
+          1. The model picks a tool, which may already give the answer
           2. Memory RAG Context Injection
           3. Brain Stream -> Voice Synthesis
           4. Asynchronous Transaction Logging
@@ -108,46 +104,22 @@ class MarkusCore:
 
 
         try:
-            # 2. Fast Intent & Native System Tool / Search Routing
-            route_dest, tool_result = self.router.route(clean_transcript)
-
-            if route_dest == "TOOL" and tool_result:
-                # Local system tool handled query directly: speak result immediately
-                safe_print(f"Markus [Native Metric]: {tool_result}")
-                self.voice.speak(tool_result)
-                self.memory.record_interaction_async(clean_transcript, tool_result)
-                return
-
-            if route_dest == "SEARCH" and tool_result:
-                search_target, snippets = tool_result
-                safe_print(f"[Web Search 🌐] Query: '{search_target}'")
-                search_context = (
-                    f"\n[Real-Time Web Search Results for '{search_target}']:\n"
-                    f"{snippets}\n"
-                    f"[End Search Results]\n"
-                    f"Instruction: Provide a concise, clear 1 to 2 sentence conversational summary "
-                    f"answering the question based on the above search results."
-                )
-                safe_print("Markus: ", end="", flush=True)
-                response_tokens = []
-
-                def search_token_stream():
-                    for token in self.brain.answer(search_target, search_context):
-                        safe_print(token, end="")
-                        response_tokens.append(token)
-                        yield token
-
-                self.voice.stream_and_play(search_token_stream())
-                safe_print("")
-
-                full_response = "".join(response_tokens).strip()
-                if full_response:
-                    self.memory.record_interaction_async(clean_transcript, full_response)
+            # 2. Let the model pick a tool, and run it
+            try:
+                result = run(*self.brain.choose_tool(clean_transcript))
+            except ToolError as problem:
+                result = Result(say=str(problem))
+            if result.say:
+                safe_print(f"Markus: {result.say}")
+                self.voice.speak(result.say)
+                self.memory.record_interaction_async(clean_transcript, result.say)
                 return
 
             # 3. Conversational Query -> Retrieve Dual-Bank Context
             tracker.step_brain_thinking()
-            rag_context = self.memory.retrieve_context(clean_transcript, top_k=2)
+            context = result.context
+            if not context and not result.picture:
+                context = self.memory.retrieve_context(clean_transcript, top_k=2)
 
             safe_print("Markus: ", end="", flush=True)
 
@@ -155,7 +127,7 @@ class MarkusCore:
 
             def token_stream_tee():
                 """Feeds tokens to stdout and TTS generator simultaneously."""
-                for token in self.brain.answer(clean_transcript, rag_context):
+                for token in self.brain.answer(clean_transcript, context, picture=result.picture):
                     safe_print(token, end="")
                     response_tokens.append(token)
                     yield token
