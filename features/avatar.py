@@ -35,20 +35,25 @@ class AvatarError(Exception):
 class Avatar(NamedTuple):
     title: str
     gender: str
+    face: tuple[float, float]  # the part of the figure to show: 0 is its top, 1 its lowest point
     size: int  # bytes to download
     moc: str  # SHA-256 of the model: the renderer ends the whole program when it reads a damaged one
 
 
 # Only these four: Live2D's licence does not allow a program that loads any avatar.
 AVATARS = {
-    "haru": Avatar("Haru", "female", size=3240552,
-                   moc="aa59f7a3dc3b30b23b5f10afd9192ed755e4d01dc9a12442d99b972a418e2543"),
-    "mao": Avatar("Mao", "female", size=4321713,
-                  moc="ad5195b39e35e0da8ba0c825ad9cc2d60571502007f6f7d4f00963b768bb90d8"),
-    "ren": Avatar("Ren", "male", size=2530402,
-                  moc="a9ccf7d6b2f4f16c8b13da29b9b4f34dc865ba9c8ad88a0388530e7f2d6cc533"),
-    "wanko": Avatar("Wanko", "neutral", size=717989,
-                    moc="ae474fc8f67aa7491ed39d76cfbeadf22bed1b40a7d57a7ed5fefe35107e83ad"),
+    "haru": Avatar(
+        "Haru", "female", face=(-0.02, 0.19),
+        size=3240552, moc="aa59f7a3dc3b30b23b5f10afd9192ed755e4d01dc9a12442d99b972a418e2543"),
+    "mao": Avatar(
+        "Mao", "female", face=(0.055, 0.26),  # without most of the hat
+        size=4321713, moc="ad5195b39e35e0da8ba0c825ad9cc2d60571502007f6f7d4f00963b768bb90d8"),
+    "ren": Avatar(
+        "Ren", "male", face=(-0.02, 0.19),
+        size=2530402, moc="a9ccf7d6b2f4f16c8b13da29b9b4f34dc865ba9c8ad88a0388530e7f2d6cc533"),
+    "wanko": Avatar(
+        "Wanko", "neutral", face=(-0.06, 0.78),
+        size=717989, moc="ae474fc8f67aa7491ed39d76cfbeadf22bed1b40a7d57a7ed5fefe35107e83ad"),
 }
 
 
@@ -157,6 +162,22 @@ def _opengl() -> tuple:
     return live2d, context, surface, gl
 
 
+def _view(silent: np.ndarray, speaking: np.ndarray, face: tuple[float, float]) -> tuple[float, float, float]:
+    """Zoom and offsets (-1..1, up is positive) that fill a picture of the whole figure with its face.
+
+    Only the mouth differs between the two pictures, which shows where the middle of the face is:
+    hair, hats and arms would mislead the outline."""
+    size = len(silent)
+    rows = np.flatnonzero((silent[..., 3] > 20).any(1))
+    moved = np.abs(speaking.astype(int) - silent).sum((0, 2))
+    if not rows.size or not moved.any():
+        raise ValueError("nothing to see")
+    top, height = rows[0] + np.ptp(rows) * face[0], np.ptp(rows) * (face[1] - face[0])
+    middle = np.average(np.arange(size) + 0.5, weights=moved)
+    zoom = size / height
+    return zoom, zoom * (1 - 2 * middle / size), 1 - zoom * (1 - 2 * top / size)
+
+
 class AvatarRenderer:
     """A live avatar, drawn off screen.
 
@@ -185,18 +206,25 @@ class AvatarRenderer:
         try:
             self._model.LoadModelJson(str(_manifest(folder, name)))
             self._model.Resize(size, size)
-        except (ValueError, RuntimeError) as e:
+            groups = json.loads(_manifest(folder, name).read_text("utf-8"))["Groups"]
+            self._lips = next(group["Ids"] for group in groups if group["Name"] == "LipSync")
+            zoom, x, y = _view(self._draw(0), self._draw(1), avatar.face)
+        except (ValueError, KeyError, StopIteration, RuntimeError) as e:
             self.close()
             raise AvatarError(damaged) from e
+        self._model.SetScale(zoom)
+        self._model.SetOffset(x, y)
 
     def frame(self) -> np.ndarray:
         """The picture as (size, size, 4) bytes: red, green, blue and opacity."""
-        return self._draw()
+        return self._draw(0)
 
-    def _draw(self) -> np.ndarray:
+    def _draw(self, mouth: float) -> np.ndarray:
         self._context.makeCurrent(self._surface)
         self._canvas.bind()
         self._gl.glViewport(0, 0, self._size, self._size)
+        for name in self._lips:  # after everything else, so no expression or motion holds the mouth open
+            self._model.SetParamById(name, float(mouth))
         self._live2d.clearBuffer(0, 0, 0, 0)
         self._model.Draw()
         picture = self._canvas.toImage().convertToFormat(QImage.Format.Format_RGBA8888)

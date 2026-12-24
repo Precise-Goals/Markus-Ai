@@ -8,17 +8,19 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 import settings
 from Core.downloads import DownloadError
 from features import avatar
-from features.avatar import AVATARS, AvatarError, AvatarRenderer
+from features.avatar import AVATARS, AvatarError, AvatarRenderer, _view
 from tests import DATA
 
 LIST = {"FileReferences": {
     "Moc": "Ren.moc3", "Textures": ["Ren.2048/texture_00.png"], "Physics": "Ren.physics3.json",
     "Expressions": [{"Name": "exp_01", "File": "expressions/exp_01.exp3.json"}],
     "Motions": {"Idle": [{"File": "motions/mtn_01.motion3.json", "Sound": "sounds/hello.wav"}]},
-}}
+}, "Groups": [{"Name": "LipSync", "Ids": ["ParamMouthOpenY"]}]}
 FILES = ["Ren.model3.json", "Ren.moc3", "Ren.2048/texture_00.png", "Ren.physics3.json",
          "expressions/exp_01.exp3.json", "motions/mtn_01.motion3.json"]
 
@@ -140,3 +142,23 @@ class FailureTest(unittest.TestCase):
         done = subprocess.run([sys.executable, "-W", "ignore", "-c", code], capture_output=True, timeout=60,
                               env={**os.environ, "PYTHONPATH": os.getcwd()})
         self.assertEqual((done.stdout, done.stderr), (b"after", b""))
+
+
+class FramingTest(unittest.TestCase):
+    def test_the_mouth_is_in_the_middle_and_the_head_fits(self):
+        """A figure from row 40 to 360 with a wide bun on its left side and its mouth at column 230."""
+        silent = np.zeros((400, 400, 4), np.uint8)
+        silent[40:361, 200:260] = silent[60:120, 100:200] = 255
+        speaking = silent.copy()
+        speaking[80:84, 220:240, :3] = 0
+        zoom, x, y = _view(silent, speaking, (-0.05, 0.2))
+
+        def seen(column, row):  # where a point of the figure ends up, 0..1 from the left and the top
+            return ((column / 200 - 1) * zoom + x + 1) / 2, (1 - ((1 - row / 200) * zoom + y)) / 2
+        self.assertAlmostEqual(seen(230, 0)[0], 0.5)
+        self.assertAlmostEqual(seen(0, 40)[1], 0.05 / 0.25)
+        self.assertAlmostEqual(seen(0, 40 + 320 * 0.2)[1], 1)
+
+    def test_an_empty_picture(self):
+        with self.assertRaises(ValueError):
+            _view(np.zeros((9, 9, 4), np.uint8), np.zeros((9, 9, 4), np.uint8), (0, 1))
