@@ -1,9 +1,13 @@
 """The things the assistant can do besides talking."""
 
+import os
 import re
 from typing import NamedTuple
 
+import psutil
+
 from features import apps
+from sysutils.guardian import gpu_memory
 
 
 class ToolError(Exception):
@@ -92,6 +96,29 @@ def run(name: str, argument: str) -> Result:
     try:
         if name == "open_app":
             return Result(say=apps.open_app(argument))
+        if name == "system_status":
+            return Result(say=_system_status())
     except apps.AppError as problem:
         raise ToolError(str(problem)) from None
     raise ToolError("I can't do that yet.")
+
+
+GB = 1024 ** 3
+
+
+def _system_status() -> str:
+    """Only what this computer has: a desktop has no battery, and not everyone has an NVIDIA card."""
+    battery, memory, card = psutil.sensors_battery(), psutil.virtual_memory(), gpu_memory()
+    drive = os.environ.get("SystemDrive", "C:")
+    parts = [
+        f"The processor is {psutil.cpu_percent(interval=0.2):.0f} percent busy",
+        f"{memory.used / GB:.0f} of {memory.total / GB:.0f} gigabytes of memory are in use",
+    ]
+    if card:
+        parts.append(f"the graphics card uses {card.used_mb / 1024:.1f} of {card.total_mb / 1024:.0f}")
+    free = psutil.disk_usage(drive + os.sep).free / GB
+    status = f"{', '.join(parts)}, and {free:.0f} gigabytes are free on drive {drive[0]}."
+    if battery:
+        power = "plugged in" if battery.power_plugged else "not plugged in"
+        return f"The battery is at {battery.percent:.0f} percent and {power}. {status}"
+    return status

@@ -1,11 +1,13 @@
 import json
 import unittest
+from collections import namedtuple
 from pathlib import Path
 from unittest.mock import patch
 
 import settings
 from Core.tools import CHOICE, EXAMPLES, INSTRUCTIONS, TOOLS, Result, ToolError, read_choice, run
 from features import apps
+from sysutils.guardian import GpuMemory
 from tests.test_apps import start_menu
 
 
@@ -61,3 +63,22 @@ class RunTest(unittest.TestCase):
             self.assertEqual(run("open_app", "spotify"), Result(say="Opening Spotify."))
             popen.assert_called_once_with([apps.EXPLORER, "shell:AppsFolder\\Spotify.App"])
             startfile.assert_not_called()
+
+    def status(self, battery=None, card=None):
+        gb, numbers = 1024 ** 3, namedtuple("Numbers", "used total free percent power_plugged")
+        with patch("Core.tools.psutil") as psutil, patch("Core.tools.gpu_memory", return_value=card):
+            psutil.sensors_battery.return_value = battery and numbers(0, 0, 0, *battery)
+            psutil.virtual_memory.return_value = numbers(9.2 * gb, 15.7 * gb, 0, 0, None)
+            psutil.disk_usage.return_value = numbers(0, 0, 120.4 * gb, 0, None)
+            psutil.cpu_percent.return_value = 11.6
+            return run("system_status", "").say
+
+    def test_system_status_names_only_what_was_measured(self):
+        rest = "he processor is 12 percent busy, 9 of 16 gigabytes of memory are in use"
+        self.assertEqual(self.status(), f"T{rest}, and 120 gigabytes are free on drive C.")
+        self.assertEqual(
+            self.status((80, True), GpuMemory("Card", 1229, 4096)),
+            f"The battery is at 80 percent and plugged in. T{rest}, "
+            "the graphics card uses 1.2 of 4, and 120 gigabytes are free on drive C.",
+        )
+        self.assertIn("at 7 percent and not plugged in.", self.status((7, False)))
