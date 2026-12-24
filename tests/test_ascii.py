@@ -5,7 +5,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import settings
-from features.ascii_art import ACCENT, to_ansi, to_ascii
+from features.ascii_art import ACCENT, PLAIN, to_ansi, to_ascii, to_picture
 
 
 def face(mouth=0, eyes=True):
@@ -129,3 +129,19 @@ class AnsiTest(unittest.TestCase):
         self.assertEqual(to_ansi(codes, colors, "full"), ["\x1b[38;2;200;8;8mab  c \x1b[38;2;8;8;200md\x1b[0m"])
         bright = np.full((1, 7, 3), 255, np.uint8)
         self.assertEqual(to_ansi(codes, bright, "mono"), to_ansi(codes, bright // 255 * np.uint8(ACCENT), "full"))
+
+
+class PictureTest(unittest.TestCase):
+    def test_characters_are_drawn_in_their_cells(self):
+        codes, colors = np.array([[32, 64]], np.uint8), np.array([[(9, 9, 9), (250, 0, 0)]], np.uint8)
+        picture = to_picture(codes, colors, 20, "full")
+        self.assertEqual((picture.shape, picture.dtype), ((20, 20, 3), np.uint8))
+        self.assertFalse(picture[:, :10].any())
+        self.assertGreater(picture[:, 10:, 0].max(), 200)
+        self.assertFalse(picture[..., 1:].any())
+
+    def test_styles(self):
+        codes, colors = np.full((2, 4), 64, np.uint8), np.full((2, 4, 3), (200, 90, 90), np.uint8)
+        for style, color in (("mono", ACCENT), ("none", PLAIN)):
+            brightest = to_picture(codes, colors, 16, style).max((0, 1))
+            self.assertTrue((np.abs(brightest / brightest.max() - np.array(color) / max(color)) < 0.02).all())

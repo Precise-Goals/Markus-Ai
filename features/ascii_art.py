@@ -8,6 +8,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 WIDE, HIGH = 4, 8  # pixels of the picture that each character stands for
 CODES = np.array(sorted(b" .'`,:;-_~\"/\\|()<>!=*coxwmHMW#%@"), np.uint8)  # strokes for lines, round ones for areas
 ACCENT = (0, 245, 212)  # the color of the ring in the window
+PLAIN = (230, 230, 230)
 
 
 @lru_cache(maxsize=4)
@@ -111,3 +112,12 @@ def to_ansi(codes: np.ndarray, colors: np.ndarray, style: str) -> list[str]:
             text += char
         result.append(text + "\x1b[0m")
     return result
+
+
+def to_picture(codes: np.ndarray, colors: np.ndarray, cell: int, style: str) -> np.ndarray:
+    """An RGB picture of the characters on black. cell is their height in pixels, twice their width."""
+    if style != "full":
+        colors = _accent(colors) if style == "mono" else np.full_like(colors, PLAIN)
+    ink = (_glyphs(cell)[codes - 32].transpose(0, 2, 1, 3) * 255).astype(np.uint8).reshape(len(codes) * cell, -1)
+    ink = Image.fromarray(ink).convert("RGB")
+    return np.array(ImageChops.multiply(ink, Image.fromarray(colors).resize(ink.size, Image.Resampling.NEAREST)))
