@@ -640,8 +640,6 @@ class AgentRuntimeWorker(QThread):
             from markus_core import MarkusCore
 
             self.core = MarkusCore(self._on_event)
-            self.status_update.emit("ONLINE")
-            self.core_ready.emit()
 
             # Start audio capture event loop (keeps listening alive!)
             self.core.start()
@@ -654,7 +652,8 @@ class AgentRuntimeWorker(QThread):
         if kind == "state":
             self.state_changed.emit(value)
             if value == VisualizerState.LISTENING:
-                self.pipeline_finished.emit()
+                self.status_update.emit("ONLINE")
+                self.core_ready.emit()
         elif kind == "heard":
             self.speech_heard.emit(value)
         elif kind == "answer":
