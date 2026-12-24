@@ -70,7 +70,7 @@ class Choice(QComboBox):
 
 
 class Segments(QWidget):
-    """One of a few, all visible."""
+    """One of a few, all visible. choices can also be a dict with the name of each choice."""
 
     picked = pyqtSignal(object)
 
@@ -81,10 +81,12 @@ class Segments(QWidget):
         line.setSpacing(8)
         self._buttons, group = {}, QButtonGroup(self)
         for choice in choices:
-            button = self._buttons[choice] = QPushButton(spoken(choice), checkable=True)
+            text = choices[choice] if isinstance(choices, dict) else spoken(choice)
+            button = self._buttons[choice] = QPushButton(text, checkable=True)
             group.addButton(button)
             line.addWidget(button)
         line.addStretch()
+        self.setFocusProxy(next(iter(self._buttons.values())))
         group.buttonClicked.connect(lambda button: self.picked.emit(
             next(choice for choice, known in self._buttons.items() if known is button)))
 
@@ -92,8 +94,8 @@ class Segments(QWidget):
         self._buttons[value].setChecked(True)
 
     def setAccessibleName(self, name: str):
-        for choice, button in self._buttons.items():
-            button.setAccessibleName(f"{name}: {spoken(choice)}")
+        for button in self._buttons.values():
+            button.setAccessibleName(f"{name}: {button.text()}")
 
 
 class Line(QLineEdit):

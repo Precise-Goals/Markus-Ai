@@ -2,10 +2,11 @@
 
 import threading
 import time
+from collections import Counter
 from typing import Callable, NamedTuple
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QLabel, QProgressBar, QVBoxLayout, QWidget
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QVBoxLayout, QWidget
 
 from ui import theme
 from ui.fields import Note
@@ -28,8 +29,9 @@ class DownloadPanel(QWidget):
     finished = pyqtSignal()
     _progress = pyqtSignal(str, object, object)  # sizes above 2 GB do not fit in Qt's int
 
-    def __init__(self, find_parts: Callable[[], list[Part]]):
+    def __init__(self, find_parts: Callable[[], list[Part]], verb: str = "Download"):
         super().__init__()
+        self._verb = verb
         self._find_parts, self._parts = find_parts, []
         self._stop, self._running = threading.Event(), False
         self.what = QLabel(wordWrap=True)
@@ -43,7 +45,11 @@ class DownloadPanel(QWidget):
         lines.setContentsMargins(0, 0, 0, 0)
         lines.setSpacing(12)
         lines.addWidget(self.what)
-        lines.addWidget(self.button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.buttons = QHBoxLayout()
+        self.buttons.setSpacing(8)
+        self.buttons.addWidget(self.button)
+        self.buttons.addStretch()
+        lines.addLayout(self.buttons)
         lines.addWidget(self.bar)
         lines.addWidget(self.note)
         self.refresh()
@@ -53,8 +59,11 @@ class DownloadPanel(QWidget):
         if self._running:
             return
         self._parts = self._find_parts()
-        self.what.setText("\n".join(f"{part.title}, {amount(part.size)}" for part in self._parts) or "Nothing is missing.")
-        self.button.setText(f"Download {amount(sum(part.size for part in self._parts))}")
+        sizes = Counter()  # several files can belong together
+        for part in self._parts:
+            sizes[part.title] += part.size
+        self.what.setText("\n".join(f"{title}, {amount(size)}" for title, size in sizes.items()) or "Nothing is missing.")
+        self.button.setText(f"{self._verb} {amount(sum(part.size for part in self._parts))}")
         self.button.setVisible(bool(self._parts))
 
     def _click(self):
@@ -101,6 +110,7 @@ class DownloadPanel(QWidget):
         elif paused:
             self.button.setText("Continue download")
             self.note.say("Paused. What is already here is kept.")
-        else:
-            self.button.setText("Try again")
+        else:  # without a problem, something else is wanted now
             self.note.say(problem, problem=True)
+            if problem:
+                self.button.setText("Try again")

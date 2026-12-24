@@ -1,12 +1,12 @@
 """The settings, as a page of the window."""
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QListWidget, QStackedWidget, QVBoxLayout, QWidget
 
 import settings
-from features.avatar import AVATARS, installed, pick
 from ui import theme
 from ui.apps_section import Apps
+from ui.avatar_offer import AvatarOffer
 from ui.face import Face
 from ui.fields import Note
 from ui.job import Job
@@ -41,8 +41,9 @@ class Persona(Section):
         self.add_field("ai_name", "Name", "")
         self.add_field("gender", "Gender", "Also decides the automatic voice and avatar, and the Hindi verb forms")
         self.add_field("avatar", "Avatar", "Auto picks one that fits the gender")
-        self.avatar_note = QLabel(wordWrap=True)
-        self.lines.addWidget(self.avatar_note)
+        self.offer = AvatarOffer()
+        self.offer.finished.connect(lambda: self.saved.emit(settings.load()))
+        self.lines.addWidget(self.offer)
         self.add_field("persona", "Persona", PERSONAS)
         self.add_field("persona_notes", "Your own wishes",
                        "For example: call me captain, and end every answer with a question")
@@ -50,9 +51,7 @@ class Persona(Section):
 
     def apply(self, s: dict):
         super().apply(s)
-        avatar = pick(s)
-        self.avatar_note.setText(f"{AVATARS[avatar].title} is not on this computer yet. Run: markus-ai setup")
-        self.avatar_note.setHidden(installed(avatar))
+        self.offer.apply(s)
 
 
 class Voice(Section):

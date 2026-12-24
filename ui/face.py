@@ -9,7 +9,7 @@ from PyQt6.QtGui import QColor, QCursor, QImage, QPainter
 from PyQt6.QtWidgets import QStackedWidget
 
 from features.ascii_art import to_ascii, to_picture
-from features.avatar import AvatarError, AvatarRenderer, _ease, pick
+from features.avatar import AVATARS, AvatarError, AvatarRenderer, _ease, installed, pick
 from ui.live import Live
 from ui.ring import RadialSpectrumWidget
 
@@ -187,10 +187,14 @@ class Face(QStackedWidget):
         self.addWidget(self.portrait)
         self.portrait.failed.connect(self._use_ring)
         self._broken = None  # the avatar that could not be shown
+        self._absent = False  # because it is not on this computer
         self._answering = False
 
     def _use_ring(self, reason: str):
-        self._broken = self.portrait._wanted
+        self._broken, name = self.portrait._wanted, self.portrait._wanted[0]
+        self._absent = not installed(name)
+        if self._absent:
+            reason = f"{AVATARS[name].title} is not on this computer yet. Download it in the settings, under Persona."
         self.setCurrentWidget(self.ring)
         self.failed.emit(f"{reason} Until then you see the ring.")
 
@@ -198,17 +202,14 @@ class Face(QStackedWidget):
         self.ring.set_theme(s["theme"] == "dark")
         self.portrait.show_avatar(pick(s), calm(s), s["ascii_color"] if s["mode"] == "ascii" else "",
                                   s["theme"] == "dark")
+        if self._absent and installed(pick(s)):  # it was downloaded meanwhile
+            self._broken, self._absent = None, False
         self.setCurrentWidget(self.ring if s["mode"] == "ring" or self.broken else self.portrait)
 
     @property
     def broken(self) -> bool:
         """The avatar the user wants cannot be shown."""
         return self._broken is not None and self.portrait._wanted == self._broken
-
-    def retry(self, s: dict):
-        """After a download."""
-        self._broken = None
-        self.apply(s)
 
     def on_event(self, kind: str, value):
         for view in (self.ring, self.portrait):

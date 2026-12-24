@@ -23,8 +23,8 @@ import settings
 from Core.downloads import DownloadError
 from features import apps as app_finder
 from features.apps import App
-from features.avatar import AvatarError
-from ui import face, memory_section, models_section, theme
+from features.avatar import AVATARS, AvatarError
+from ui import avatar_offer, face, memory_section, models_section, theme, welcome
 from ui.downloads import DownloadPanel, Part
 from ui.face import Face
 from ui.fields import Choice, Field, Line, Notes, Segments
@@ -181,9 +181,11 @@ class FaceTest(WindowTest):
             self.show()
             self.show(username="Asha")
         self.assertIs(self.face.currentWidget(), self.face.ring)
-        self.assertEqual(self.problems, ["Haru is not downloaded yet. Until then you see the ring."])
+        self.assertEqual(self.problems, ["Haru is not on this computer yet. Download it in the settings, under Persona. "
+                                         "Until then you see the ring."])
         self.assertEqual(opening.call_count, 1)
-        self.face.retry(settings.load())
+        with patch.object(face, "installed", return_value=True):
+            self.face.apply(settings.load())
         self.assertIs(self.face.currentWidget(), self.face.portrait)
 
     def test_a_driver_that_fails_later_does_not_end_the_program(self):
@@ -373,9 +375,13 @@ class SettingsTest(WindowTest):
         self.assertEqual(tuple(PERSONAS), settings.SETTINGS["persona"].choices)
 
     def test_an_avatar_that_is_missing_is_named(self):
-        note = self.section("Persona").avatar_note
-        self.assertIn("Haru is not on this computer yet", note.text())
-        self.assertTrue(note.isVisible())
+        offer = self.section("Persona").offer
+        self.assertTrue(offer.isVisible())
+        self.assertEqual(offer.panel.button.text(), "Accept and download 3 MB")
+        self.assertIn('terms_en.html">live2d.com</a>. This content', offer.terms.text())
+        with patch.object(avatar_offer, "installed", return_value=True):
+            self.page.apply(settings.load())
+        self.assertFalse(offer.isVisible())
 
     def test_a_sample_plays_and_can_be_stopped(self):
         voice, playing = self.section("Voice"), threading.Event()
@@ -560,6 +566,10 @@ class DownloadTest(WindowTest):
         wait(self, lambda: ends)
         self.assertEqual((panel.note.text(), panel.button.isVisible()), ("Everything is downloaded.", False))
 
+    def test_files_that_belong_together_are_listed_once(self):
+        parts = [Part("Speech recognition", size, None) for size in (1_600_000_000, 2_000_000)]
+        self.assertEqual(DownloadPanel(lambda: parts).what.text(), "Speech recognition, 1.6 GB")
+
     def test_pause_waits_for_the_download_to_stop_before_it_can_continue(self):
         stopped = threading.Event()
 
@@ -588,6 +598,83 @@ class DownloadTest(WindowTest):
         panel.button.click()
         wait(self, lambda: panel.button.text() == "Try again")
         self.assertEqual((panel.note.text(), panel.note.objectName()), ("Markus cannot reach example.com.", "problem"))
+
+
+class WelcomeTest(WindowTest):
+    """The first start, from an empty computer to the first word."""
+
+    def setUp(self):
+        super().setUp()
+        self.here, self.models = set(), [SimpleNamespace(title="Chat model", size=3 * 10**9, vision=False)]
+        for target, name, value in (
+                (markus_core, "MarkusCore", FakeCore), (welcome, "missing", lambda: self.models),
+                (models_section, "missing", lambda vision: self.models),
+                (models_section, "install", lambda part, **_: self.models.remove(part)),
+                (avatar_offer, "download", lambda name, **_: self.here.add(name)),
+                *((module, "installed", self.here.__contains__) for module in (welcome, avatar_offer, face))):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def open(self):
+        window = app.MarkusWindow()
+        window.show()
+        self.addCleanup(window.close)
+        QTest.qWait(50)
+        return window, window.home
+
+    def test_from_an_empty_computer_to_the_first_word(self):
+        window, first = self.open()
+        self.assertIs(first.steps.currentWidget(), first.name_step)
+        self.assertIs(window.focusWidget(), first.name)
+        QTest.keyClick(first.name, Qt.Key.Key_Return)
+        self.assertIn("Type a name first", first.name_note.text())
+        QTest.keyClicks(first.name, "Asha")
+        QTest.keyClick(first.name, Qt.Key.Key_Return)
+
+        self.assertIs(first.steps.currentWidget(), first.companion_step)
+        self.assertFalse(first.go_on.isVisible(), "an avatar that is not here yet was accepted")
+        first.avatars._buttons["ren"].click()
+        self.assertEqual((settings.load()["avatar"], settings.load()["gender"]), ("ren", "male"))
+        first.offer.panel.button.click()
+        wait(self, lambda: first.go_on.isVisible())
+        wait(self, lambda: FakeAvatar.opened)
+        self.assertEqual((self.here, first.offer.isVisible()), ({"ren"}, False))
+        self.assertIsNone(window.core.core, "started without a model")
+        first.go_on.click()
+
+        self.assertIs(first.steps.currentWidget(), first.download_step)
+        self.assertEqual(first.panel.what.text(), "Chat model, 3.0 GB")
+        first.panel.button.click()
+        wait(self, lambda: window.pages.currentWidget() is window.talk)
+        wait(self, lambda: window.talk.words.toPlainText() == "Hello.")
+
+    def test_every_companion_is_described(self):
+        self.assertEqual(set(welcome.ABOUT), set(AVATARS))
+
+    def test_declining_the_terms_leads_to_the_ring(self):
+        settings.update(username="Asha")
+        window, first = self.open()
+        first.offer.panel.buttons.itemAt(1).widget().click()
+        self.assertEqual((settings.load()["mode"], self.here), ("ring", set()))
+        self.assertIs(first.steps.currentWidget(), first.download_step)
+        self.assertFalse(welcome.undecided(settings.load()), "the question would come back at every start")
+
+    def test_only_what_is_missing_is_asked(self):
+        settings.update(username="Asha")
+        self.here.add("haru")
+        self.assertIs(self.open()[1].steps.currentWidget().findChild(DownloadPanel).button.isVisible(), True)
+        self.models.clear()
+        self.assertFalse(welcome.needed())
+
+    def test_a_download_in_the_settings_counts_too(self):
+        settings.update(username="Asha")
+        self.here.add("haru")
+        window, first = self.open()
+        window.toggle_settings()
+        self.models.clear()
+        window.toggle_settings()
+        wait(self, lambda: window.pages.currentWidget() is window.talk)
 
 
 class FakeCore:
@@ -622,7 +709,7 @@ class FrameTest(WindowTest):
     def setUp(self):
         super().setUp()
         for target, name, value in ((markus_core, "MarkusCore", FakeCore),
-                                    (app.MarkusWindow, "_check_missing_models", lambda self: [])):
+                                    (app, "needed", lambda: False)):
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -831,7 +918,7 @@ class FrameTest(WindowTest):
     def test_an_avatar_that_cannot_be_shown_is_explained_until_it_is_solved(self):
         with patch.object(face, "AvatarRenderer", side_effect=AvatarError("Haru is not installed.")):
             window = self.open()
-            wait(self, lambda: "Haru is not installed." in window.notices.text.text())
+            wait(self, lambda: "Haru is not on this computer yet." in window.notices.text.text())
         window.notices.dismiss()
         window.apply(settings.load())
         self.assertFalse(window.notices.isVisible(), "a dismissed problem came back")
