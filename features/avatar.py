@@ -1,7 +1,17 @@
-"""The talking avatar: a live Live2D character."""
+"""The talking avatar: a live Live2D character, downloaded from its maker."""
 
+import json
+import os
+import re
+import shutil
+from pathlib import Path
 from typing import NamedTuple
 
+from Core.downloads import DownloadError, fetch
+from settings import DATA_ROOT, _patiently
+
+SOURCE = ("https://raw.githubusercontent.com/Live2D/CubismWebSamples/"
+          "b1de66b0b1f1cb881d95fb6158622aeb6a2827bd/Samples/Resources")
 TERMS = ("The avatars belong to Live2D Inc. and come straight from its public samples. By downloading one, "
          "you accept Live2D's terms: https://www.live2d.com/eula/live2d-sample-model-terms_en.html")
 NOTICE = ("This content uses sample data owned and copyrighted by Live2D Inc. The sample data are "
@@ -12,12 +22,78 @@ NOTICE = ("This content uses sample data owned and copyrighted by Live2D Inc. Th
 class Avatar(NamedTuple):
     title: str
     gender: str
+    size: int  # bytes to download
+    moc: str  # SHA-256 of the model: the renderer ends the whole program when it reads a damaged one
 
 
 # Only these four: Live2D's licence does not allow a program that loads any avatar.
 AVATARS = {
-    "haru": Avatar("Haru", "female"),
-    "mao": Avatar("Mao", "female"),
-    "ren": Avatar("Ren", "male"),
-    "wanko": Avatar("Wanko", "neutral"),
+    "haru": Avatar("Haru", "female", size=3240552,
+                   moc="aa59f7a3dc3b30b23b5f10afd9192ed755e4d01dc9a12442d99b972a418e2543"),
+    "mao": Avatar("Mao", "female", size=4321713,
+                  moc="ad5195b39e35e0da8ba0c825ad9cc2d60571502007f6f7d4f00963b768bb90d8"),
+    "ren": Avatar("Ren", "male", size=2530402,
+                  moc="a9ccf7d6b2f4f16c8b13da29b9b4f34dc865ba9c8ad88a0388530e7f2d6cc533"),
+    "wanko": Avatar("Wanko", "neutral", size=717989,
+                    moc="ae474fc8f67aa7491ed39d76cfbeadf22bed1b40a7d57a7ed5fefe35107e83ad"),
 }
+
+
+def _manifest(folder: Path, name: str) -> Path:
+    return folder / f"{AVATARS[name].title}.model3.json"
+
+
+def _files(manifest: Path) -> list[str]:
+    """Every file its maker lists for an avatar, except the sounds. ValueError if the list is unusable."""
+    try:
+        listed = json.loads(manifest.read_text("utf-8"))["FileReferences"]
+        files = [listed["Moc"], *listed["Textures"]]
+        files += [listed[kind] for kind in ("Physics", "Pose", "UserData", "DisplayInfo") if kind in listed]
+        files += [expression["File"] for expression in listed.get("Expressions", [])]
+        files += [motion["File"] for group in listed["Motions"].values() for motion in group]
+    except (KeyError, TypeError, AttributeError) as e:
+        raise ValueError("not a list of files") from e
+    name = r"[\w-]+(\.[\w-]+)*"  # so no "..", drive letter or backslash can lead out of the avatar's folder
+    if not all(isinstance(file, str) and re.fullmatch(f"{name}(/{name})*", file, re.ASCII) for file in files):
+        raise ValueError("a file outside the avatar's folder")
+    return files
+
+
+def installed(name: str) -> bool:
+    folder = DATA_ROOT / "avatars" / name
+    try:
+        return all((folder / file).is_file() for file in _files(_manifest(folder, name)))
+    except (OSError, ValueError):
+        return False
+
+
+def download(name: str, on_progress=lambda done, total: None, cancelled=lambda: False) -> None:
+    """Fetch a fresh copy of the avatar from Live2D. Raises DownloadError.
+
+    "<name>.part" holds an unfinished download, and the next call continues it."""
+    avatar, folder, done = AVATARS[name], DATA_ROOT / "avatars" / name, 0
+    part = folder.with_name(f"{name}.part")
+    manifest = _manifest(part, name)
+
+    def get(file: str):
+        nonlocal done
+        fetch(f"{SOURCE}/{avatar.title}/{file}", part / file, sha256=avatar.moc if file.endswith(".moc3") else "",
+              on_progress=lambda now, _: on_progress(done + now, avatar.size), cancelled=cancelled)
+        done += (part / file).stat().st_size
+
+    get(manifest.name)
+    try:
+        for file in _files(manifest):
+            get(file)
+        if done != avatar.size:
+            raise ValueError("not the files this version knows")
+        if folder.exists():
+            shutil.rmtree(folder)
+        _patiently(lambda: os.replace(part, folder))
+    except ValueError as e:
+        shutil.rmtree(part, ignore_errors=True)
+        raise DownloadError(f"{avatar.title} arrived damaged, so it was deleted. Try again.") from e
+    except OSError as e:
+        raise DownloadError(f"Markus cannot save {avatar.title} in {folder.parent} ({e.strerror}). Close other "
+                            "programs that use this folder, then try again.") from e
+    on_progress(avatar.size, avatar.size)
