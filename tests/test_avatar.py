@@ -193,6 +193,10 @@ class LifeTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
         return AvatarRenderer(name, 8)
 
+    def angles(self, name):
+        """Every value given to this parameter, frame by frame."""
+        return [call.args[1] for call in self.model.AddParamById.call_args_list if call.args[0] == name]
+
     def test_the_next_idle_motion_starts_when_one_ends(self):
         renderer = self.renderer()
         renderer.frame(0.03, 0)
@@ -246,3 +250,20 @@ class LifeTest(unittest.TestCase):
                                                      4000 if mood == "happy" else -1))
                     else:
                         self.assertEqual(shown, [])
+
+    def test_a_gesture_uses_only_suitable_motions(self):
+        for name, one in AVATARS.items():
+            renderer = self.renderer(name, ("PARAM_ANGLE_X",) if name == "wanko" else ())
+            for _ in range(30):
+                renderer.gesture()
+            started = {call.args for call in self.model.StartMotion.call_args_list}
+            self.assertEqual(started, {("TapBody", number, 2) for number in one.gestures})
+
+    def test_an_avatar_without_such_motions_nods(self):
+        renderer = self.renderer("ren")
+        renderer.gesture()
+        for _ in range(60):
+            renderer.frame(1 / 30, 0)
+        nod = self.angles("ParamAngleY")
+        self.assertLess(min(nod), -8)
+        self.assertAlmostEqual(nod[-1], 0, places=1)

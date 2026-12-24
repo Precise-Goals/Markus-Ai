@@ -6,6 +6,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import shutil
 from functools import lru_cache
@@ -38,6 +39,7 @@ class Avatar(NamedTuple):
     gender: str
     face: tuple[float, float]  # the part of the figure to show: 0 is its top, 1 its lowest point
     moods: dict[str, str]  # its own expression for each mood; a missing mood looks neutral
+    gestures: tuple[int, ...]  # its "TapBody" motions that suit talking; others hide the mouth or play effects
     size: int  # bytes to download
     moc: str  # SHA-256 of the model: the renderer ends the whole program when it reads a damaged one
 
@@ -47,19 +49,23 @@ AVATARS = {
     "haru": Avatar(
         "Haru", "female", face=(-0.02, 0.19),
         moods={"neutral": "F01", "happy": "F05", "sad": "F04", "surprised": "F06", "angry": "F03", "shy": "F07"},
+        gestures=(1, 3),
         size=3240552, moc="aa59f7a3dc3b30b23b5f10afd9192ed755e4d01dc9a12442d99b972a418e2543"),
     "mao": Avatar(
         "Mao", "female", face=(0.055, 0.26),  # without most of the hat
         moods={"neutral": "exp_01", "happy": "exp_02", "sad": "exp_05", "surprised": "exp_07", "angry": "exp_08",
                "shy": "exp_06"},
+        gestures=(0, 2),
         size=4321713, moc="ad5195b39e35e0da8ba0c825ad9cc2d60571502007f6f7d4f00963b768bb90d8"),
     "ren": Avatar(
         "Ren", "male", face=(-0.02, 0.19),
         moods={"neutral": "exp_01", "happy": "exp_02", "sad": "exp_04", "angry": "exp_05"},
+        gestures=(),
         size=2530402, moc="a9ccf7d6b2f4f16c8b13da29b9b4f34dc865ba9c8ad88a0388530e7f2d6cc533"),
     "wanko": Avatar(
         "Wanko", "neutral", face=(-0.06, 0.78),
         moods={},
+        gestures=(0, 1),
         size=717989, moc="ae474fc8f67aa7491ed39d76cfbeadf22bed1b40a7d57a7ed5fefe35107e83ad"),
 }
 
@@ -230,7 +236,8 @@ class AvatarRenderer:
             raise AvatarError(damaged) from e
         self._model.SetScale(zoom)
         self._model.SetOffset(x, y)
-        self._mouth = np.zeros(2)
+        self._mouth, self._head = np.zeros(2), np.zeros(2)
+        self._old_names = "PARAM_ANGLE_X" in self._model.GetParamIds()
 
     def set_mood(self, mood: str) -> None:
         moods = self._avatar.moods
@@ -238,6 +245,13 @@ class AvatarRenderer:
             # A happy face closes its eyes. After four seconds she smiles on with open eyes.
             self._model.SetExpression(moods["neutral"])
             self._model.SetExpression(moods.get(mood, moods["neutral"]), 4000 if mood == "happy" else -1)
+
+    def gesture(self) -> None:
+        """Move the hands and the head, or nod if none of the avatar's own motions suits talking."""
+        if self._avatar.gestures:
+            self._model.StartMotion("TapBody", random.choice(self._avatar.gestures), 2)
+        else:
+            self._head[1] -= 12
 
     def frame(self, seconds: float, mouth: float) -> np.ndarray:
         """Move on by this much time and draw: (size, size, 4) bytes of red, green, blue and opacity.
@@ -252,10 +266,15 @@ class AvatarRenderer:
         model.UpdateBlink(seconds)  # some idle motions never blink, others doze off
         model.UpdateExpression(seconds)
         model.UpdateBreath(seconds)
+        self._turn(seconds)
         model.UpdatePhysics(seconds)  # hair and clothes follow the head
         model.UpdatePose(seconds)
         _ease(self._mouth, min(max(mouth, 0.0), 1.0), 40, seconds)  # follows syllables, but does not flutter
         return self._draw(self._mouth[0])
+
+    def _turn(self, seconds: float):
+        _ease(self._head, 0, 6, seconds)
+        self._model.AddParamById("PARAM_ANGLE_Y" if self._old_names else "ParamAngleY", float(20 * self._head[0]))
 
     def _draw(self, mouth: float) -> np.ndarray:
         self._context.makeCurrent(self._surface)
