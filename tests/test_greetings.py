@@ -6,7 +6,8 @@ from features.persona import PERSONAS
 
 class ExitTest(unittest.TestCase):
     def test_goodbyes(self):
-        for text in ("Bye, Markus!", "goodbye", "Quit.", "chalo bye"):
+        for text in ("Bye, Markus!", "goodbye", "Quit.", "chalo bye", "Bye bye.", "Okay, bye.",
+                     "Alvida Markus", "By Markus.", "See you!", "अलविदा।"):
             self.assertTrue(is_exit_command(text), text)
 
     def test_sentences_that_only_start_like_one(self):

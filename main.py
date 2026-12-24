@@ -181,6 +181,8 @@ if __name__ == "__main__":
     def show(kind, value):
         if kind in ("heard", "answer", "error"):
             safe_print(f"{'You' if kind == 'heard' else 'Markus'}: {value}")
+        elif kind == "bye":
+            app.shutdown()
 
     adopt_old_data()
     app = MarkusCore(show)

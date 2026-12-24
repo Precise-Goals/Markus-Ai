@@ -9,6 +9,7 @@ The window and the terminal both use this class and draw what on_event reports:
   level   how loud the voice (or, while listening, the microphone) is, 0 to 1
   answer  the complete answer
   error   one sentence about something that went wrong
+  bye     the user said goodbye
 """
 
 import threading
@@ -20,7 +21,7 @@ from Core.brain_engine import MarkusBrain
 from Core.llama_server import EngineError
 from Core.tools import Result, ToolError, run
 from features.apps import chosen
-from features.greetings import greeting
+from features.greetings import farewell, greeting, is_exit_command
 
 
 class MarkusCore:
@@ -117,6 +118,10 @@ class MarkusCore:
                 self.ear.pause()
             self.on_event("heard", text)
             try:
+                if is_exit_command(text):
+                    self._deliver([farewell(settings.load())])
+                    self.on_event("bye", "")
+                    return
                 self._set_state("THINKING")
                 self._answer(text)
             except EngineError as e:

@@ -165,6 +165,14 @@ class CoreTest(unittest.TestCase):
         stt.call_args.kwargs["on_problem"]("The microphone is gone.")
         self.assertEqual(self.kinds("error"), ["The microphone is gone."])
 
+    def test_goodbye_ends_the_session(self):
+        settings.update(username="Asha")
+        self.addCleanup(settings.update, username="")
+        self.core.respond("Okay, bye Markus!")
+        self.assertEqual(self.kinds("answer"), ["Bye, Asha. Talk to you soon."])
+        self.assertEqual(self.events[-2:], [("bye", ""), ("state", "STANDBY")])
+        self.core.brain.choose_tool.assert_not_called()
+
     def test_closing_is_quiet(self):
         self.core.brain.choose_tool.side_effect = lambda text: self.core.shutdown() or 1 / 0
         self.core.respond("hello")

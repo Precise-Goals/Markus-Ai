@@ -624,6 +624,7 @@ class AgentRuntimeWorker(QThread):
     speech_heard = pyqtSignal(str)
     agent_speaking = pyqtSignal(str)
     pipeline_finished = pyqtSignal()
+    goodbye = pyqtSignal()
     status_update = pyqtSignal(str)
     core_ready = pyqtSignal()
     state_changed = pyqtSignal(str)
@@ -658,6 +659,8 @@ class AgentRuntimeWorker(QThread):
             self.speech_heard.emit(value)
         elif kind in ("answer", "error"):
             self.agent_speaking.emit(value)
+        elif kind == "bye":
+            self.goodbye.emit()
 
     def stop(self):
         self._running = False
@@ -1322,6 +1325,7 @@ class MarkusApp(QWidget):
         self.agent_worker.speech_heard.connect(self.idle_view.on_speech_detected)
         self.agent_worker.agent_speaking.connect(self.idle_view.on_agent_speaking)
         self.agent_worker.pipeline_finished.connect(self.idle_view.on_pipeline_finished)
+        self.agent_worker.goodbye.connect(self.close)
         self.agent_worker.start()
 
     def _on_core_ready(self):

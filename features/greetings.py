@@ -10,6 +10,8 @@ import random
 import re
 from typing import Any, Optional
 
+import settings
+
 HELLOS = {
     "partner": "I'm right here with you.",
     "cheerful": "I'm so happy you're here!",
@@ -31,10 +33,13 @@ def greeting(s: dict, hour: int) -> str:
     return f"{part}{name}{'?' if part == 'Up late' else '.'} {HELLOS[s['persona']]}"
 
 
-EXIT_PHRASES = [
-    "bye markus", "goodbye markus", "bye", "goodbye", "exit", "quit",
-    "see you markus", "see you later", "alvida", "chalo bye", "bye-bye"
-]
+def farewell(s: dict) -> str:
+    """The last words before Markus closes."""
+    return f"Bye{', ' + s['username'] if s['username'] else ''}. Talk to you soon."
+
+
+EXIT_PHRASES = {"by", "bye", "bye bye", "goodbye", "good bye", "exit", "quit", "see you", "see you later", "alvida",
+                "अलविदा", "बाय"}
 
 
 def get_fallback_greeting(name: str = "Sarthak") -> str:
@@ -117,8 +122,10 @@ def get_dynamic_greeting(brain: Optional[Any] = None, name: str = "Sarthak") -> 
 
 
 def is_exit_command(text: str) -> bool:
-    """Check if user query is a goodbye/exit command."""
-    return " ".join(re.findall(r"[\w-]+", text.lower())) in EXIT_PHRASES
+    """Whether this is a goodbye and nothing else, for example "Okay, bye Markus!"."""
+    words, name = (" ".join(re.sub(r"[.,!?।-]", " ", t.lower()).split()) for t in (text, settings.load()["ai_name"]))
+    words = re.sub(rf"\b({re.escape(name)}|ok|okay|chalo|then|now)\b", " ", words)
+    return " ".join(words.split()) in EXIT_PHRASES
 
 
 def get_farewell_message(name: str = "Sarthak") -> str:
