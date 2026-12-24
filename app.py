@@ -61,7 +61,7 @@ from PyQt6.QtWidgets import (
 
 import settings
 from config import ASSETS_DIR, FONTS_DIR, MODELS_DIR
-from ui.ring import RadialSpectrumWidget, VisualizerState
+from ui.ring import RadialSpectrumWidget
 
 # Required Local Models for Offline JARVIS Pipeline (Cryptographically Verified)
 REQUIRED_MODELS = {
@@ -409,75 +409,32 @@ class AssetDownloadWorker(QThread):
         self.finished.emit()
 
 
-# ------------------------------------------------------------------------------
-# REAL BACKEND AGENT HANDSHAKE WORKER (FULLY WIRED)
-# ------------------------------------------------------------------------------
-class AgentRuntimeWorker(QThread):
-    """
-    Dedicated background thread orchestrating MarkusCore:
-      - Initializes Voice, Brain (Qwen 1.5B GGUF), Ear (Silero VAD + Whisper), Router
-      - Passes the events of the core on as signals to the PyQt GUI
-      - Keeps microphone streaming alive via self.core.start()
-    """
+class CoreThread(QThread):
+    """Runs the conversation beside the window. Its events arrive as a signal, in the window's thread."""
 
-    speech_heard = pyqtSignal(str)
-    agent_speaking = pyqtSignal(str)
-    pipeline_finished = pyqtSignal()
-    goodbye = pyqtSignal()
-    status_update = pyqtSignal(str)
-    core_ready = pyqtSignal()
-    state_changed = pyqtSignal(str)
+    event = pyqtSignal(str, object)
 
     def __init__(self):
         super().__init__()
         self.core = None
-        self._running = True
 
     def run(self):
-        self.status_update.emit("INITIALIZING...")
-        self.state_changed.emit(VisualizerState.STANDBY)
         try:
-            from markus_core import MarkusCore
+            from markus_core import MarkusCore  # takes seconds, so not before the window is there
 
-            self.core = MarkusCore(self._on_event)
-
-            # Start audio capture event loop (keeps listening alive!)
+            self.core = MarkusCore(self.event.emit)
             self.core.start()
-
         except Exception as e:
-            self.status_update.emit(f"OFFLINE ({e})")
-            self.state_changed.emit(VisualizerState.STANDBY)
-
-    def _on_event(self, kind: str, value: str):
-        if kind == "state":
-            self.state_changed.emit(value)
-            if value == VisualizerState.LISTENING:
-                self.status_update.emit("ONLINE")
-                self.core_ready.emit()
-        elif kind == "heard":
-            self.speech_heard.emit(value)
-        elif kind in ("answer", "error"):
-            self.agent_speaking.emit(value)
-        elif kind == "bye":
-            self.goodbye.emit()
+            self.event.emit("error", f"Markus could not start ({e}). Close this window, then open it again.")
 
     def stop(self):
-        self._running = False
         if self.core:
-            try:
-                self.core.shutdown()
-            except Exception:
-                pass
+            self.core.shutdown()
 
-    def wake_from_standby(self):
-        """Wakes STT audio processing and transitions pipeline out of standby."""
-        if self.core and hasattr(self.core, "ear") and self.core.ear:
-            try:
-                if hasattr(self.core.ear, "_stt"):
-                    self.core.ear._stt.on_keyboard_interaction()
-                self.state_changed.emit(VisualizerState.LISTENING)
-            except Exception:
-                pass
+    def wake(self):
+        """Listen again after a long silence."""
+        if self.core and self.core.ear:
+            self.core.ear.resume()
 
 
 # ------------------------------------------------------------------------------
@@ -897,7 +854,7 @@ class IdleSlateView(QWidget):
         self.font_family = font_family
         self.username = username
         self.is_dark_mode = is_dark_mode
-        self.is_core_online = False
+        self._answer = ""
 
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -949,31 +906,17 @@ class IdleSlateView(QWidget):
         self.time_label.setText(now.strftime("%I:%M:%S %p"))
         self.date_label.setText(now.strftime("%A, %B %d, %Y"))
 
-    def set_core_online(self, online: bool):
-        self.is_core_online = online
-        if online:
-            self.subtitle_label.setText("How can I assist you today?")
-            self.visualizer.set_state(VisualizerState.LISTENING)
-        else:
-            self.subtitle_label.setText("Initializing core systems...")
-            self.visualizer.set_state(VisualizerState.STANDBY)
-
-    def on_speech_detected(self, text: str):
-        self.subtitle_label.setText(f'You: "{text}"')
-        self.visualizer.set_state(VisualizerState.THINKING)
-
-    def on_agent_speaking(self, text: str):
-        self.subtitle_label.setText(f'Markus: "{text}"')
-        self.visualizer.set_state(VisualizerState.SPEAKING)
-
-    def on_pipeline_finished(self):
-        self.subtitle_label.setText("How can I assist you today?")
-        self.visualizer.set_state(VisualizerState.LISTENING)
-
-    def wake_from_standby(self):
-        """Transitions UI visually out of standby to active listening."""
-        self.visualizer.set_state(VisualizerState.LISTENING)
-        self.subtitle_label.setText("How can I assist you today?")
+    def on_event(self, kind: str, value):
+        if kind == "state":
+            self.visualizer.set_state(value)
+        elif kind == "level":
+            self.visualizer.set_level(value)
+        elif kind == "heard":
+            self.subtitle_label.setText(value)
+            self._answer = ""
+        elif kind == "word":
+            self._answer += value
+            self.subtitle_label.setText(self._answer)
 
     def set_username(self, name: str):
         self.username = name
@@ -1118,18 +1061,9 @@ class MarkusApp(QWidget):
         self._start_agent_worker()
 
     def _start_agent_worker(self):
-        self.agent_worker = AgentRuntimeWorker()
-        self.agent_worker.core_ready.connect(self._on_core_ready)
-        self.agent_worker.state_changed.connect(self.idle_view.visualizer.set_state)
-        self.agent_worker.speech_heard.connect(self.idle_view.on_speech_detected)
-        self.agent_worker.agent_speaking.connect(self.idle_view.on_agent_speaking)
-        self.agent_worker.pipeline_finished.connect(self.idle_view.on_pipeline_finished)
-        self.agent_worker.goodbye.connect(self.close)
-        self.agent_worker.start()
-
-    def _on_core_ready(self):
-        if hasattr(self, "idle_view") and self.idle_view:
-            self.idle_view.set_core_online(True)
+        self.core_thread = CoreThread()
+        self.core_thread.event.connect(self.idle_view.on_event)
+        self.core_thread.start()
 
     def keyPressEvent(self, event: QKeyEvent):
         if event.key() == Qt.Key.Key_Space:
@@ -1147,16 +1081,13 @@ class MarkusApp(QWidget):
         super().keyPressEvent(event)
 
     def _wake_from_standby(self):
-        """Awakens Markus from STANDBY into active LISTENING mode."""
-        if hasattr(self, "idle_view") and self.idle_view:
-            self.idle_view.wake_from_standby()
-        if hasattr(self, "agent_worker") and self.agent_worker:
-            self.agent_worker.wake_from_standby()
+        if hasattr(self, "core_thread") and self.idle_view.visualizer.state == "STANDBY":
+            self.core_thread.wake()
 
     def closeEvent(self, event: QCloseEvent):
         """Clean shutdown of background agent threads on app exit."""
-        if hasattr(self, "agent_worker") and self.agent_worker:
-            self.agent_worker.stop()
+        if hasattr(self, "core_thread"):
+            self.core_thread.stop()
         event.accept()
 
     def mousePressEvent(self, event: QMouseEvent):
