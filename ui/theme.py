@@ -28,6 +28,13 @@ def font() -> QFont:
     return chosen
 
 
+def console_font() -> QFont:
+    """For the text beside the face made of characters."""
+    chosen = QFont(["Consolas", "Nirmala UI"])
+    chosen.setPixelSize(14)
+    return chosen
+
+
 def button(text: str, on_click, kind: str = "") -> QPushButton:
     """kind is "main" for the one action a view is about, "danger", or "" for all others."""
     made = QPushButton(text)

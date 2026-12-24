@@ -3,7 +3,7 @@
 from collections import deque
 
 from PyQt6.QtCore import QDateTime, QLocale, QRectF, QSize, Qt, QTimer
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QTextBlockFormat, QTextCharFormat, QTextCursor
+from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QTextBlockFormat, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QTextEdit, QVBoxLayout, QWidget
 
 from features.terminal_face import STATES
@@ -59,8 +59,9 @@ class Words(QTextEdit):
         self._colors, self._end = theme.DARK, 0
         self.verticalScrollBar().rangeChanged.connect(self._follow)
 
-    def apply(self, colors: dict):
+    def apply(self, colors: dict, plain: bool):
         self._colors = colors
+        self.setFont(theme.console_font() if plain else QFont())
         self._color_everything()
 
     def heard(self, text: str):
@@ -174,7 +175,9 @@ class TalkPage(QWidget):
     def apply(self, s: dict):
         self._name = s["ai_name"]
         self.title.setText(f"Welcome back, {s['username']}" if s["username"] else "Welcome")
-        self.words.apply(theme.colors(s))
+        self.words.apply(theme.colors(s), plain=s["mode"] == "ascii")
+        self.status.setFont(theme.console_font() if s["mode"] == "ascii" else QFont())
+        self.sound.setVisible(s["mode"] != "ascii")  # that view is just the face and simple text
         self.sound.set_color(theme.colors(s)["accent"])
         self.face.apply(s)
         self._show_state()

@@ -1,4 +1,4 @@
-"""The assistant's face, live: the avatar, or the ring when there is none."""
+"""The assistant's face, live: the avatar, the same avatar drawn with characters, or the ring."""
 
 import ctypes
 from functools import lru_cache
@@ -8,11 +8,13 @@ from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QImage, QPainter
 from PyQt6.QtWidgets import QStackedWidget
 
+from features.ascii_art import to_ascii, to_picture
 from features.avatar import AvatarError, AvatarRenderer, _ease, pick
 from ui.live import Live
 from ui.ring import RadialSpectrumWidget
 
 SIZES = (512, 768, 1024)  # pixels the avatar is drawn with. Anything between them is scaled
+ROWS = (24, 46)  # fewer are hard to read as a face, more are too small to read as characters
 LOOKS_FOR = 3.0  # seconds she keeps looking at a pointer that rests
 
 
@@ -35,6 +37,15 @@ def soft_edges(size: int) -> QImage:
     return QImage((seen * 255).astype(np.uint8).tobytes(), size, size, size, QImage.Format.Format_Alpha8).copy()
 
 
+def on_light(codes: np.ndarray, colors: np.ndarray, cell: int, style: str) -> np.ndarray:
+    """The ASCII picture for the light window: dark ink on its background."""
+    back = np.array((0xF5, 0xF5, 0xF7))
+    peak = np.maximum(colors.max(2, keepdims=True), 1).astype(np.float32)
+    dark = (330 - peak) * 0.75  # what shines on black is the darkest here
+    ink = {"full": colors / peak * dark, "mono": np.array((0, 0.75, 0.88)) * dark, "none": np.full(colors.shape, 40)}[style]
+    return (back - to_picture(codes, (back - ink).astype(np.uint8), cell, "full")).astype(np.uint8)
+
+
 class StillAvatar(AvatarRenderer):
     """An avatar of which nothing moves but the expression and the mouth."""
 
@@ -50,7 +61,7 @@ class StillAvatar(AvatarRenderer):
 
 
 class Portrait(Live):
-    """The avatar. It blinks, breathes, speaks, looks at the pointer and shows moods."""
+    """The avatar, as it is or drawn with characters. It speaks, looks at the pointer and shows moods."""
 
     failed = pyqtSignal(str)
 
@@ -61,10 +72,13 @@ class Portrait(Live):
         self._wanted = ()  # the avatar's name, and whether it stands still
         self._open = None  # what is open now: _wanted and the size
         self._picture = QImage()
+        self._draw_ascii, self._style, self._codes = None, "", None  # how to draw it with characters, if at all
         self._pointer, self._rested = QPointF(), LOOKS_FOR
 
-    def show_avatar(self, name: str, still: bool):
-        self._wanted = name, still
+    def show_avatar(self, name: str, still: bool, ascii_style: str, dark: bool):
+        """ascii_style is how to color the characters, or "" for the avatar as it is."""
+        self._wanted, self._style = (name, still), ascii_style
+        self._draw_ascii = to_picture if dark else on_light
         self._timer.setInterval(100 if still else 30)
         self.update()
 
@@ -88,19 +102,33 @@ class Portrait(Live):
             self.close_avatar()
             self.failed.emit(str(e) if isinstance(e, AvatarError) else f"The avatar cannot be drawn ({e}).")
             return False
+        self._picture = self._ascii(pixels) if self._style else self._soft(pixels)
+        return True
+
+    def _ascii(self, pixels: np.ndarray) -> QImage:
+        """Drawn for the exact pixels of the screen, so the characters are sharp."""
+        shown = self._side() * self.devicePixelRatioF()
+        rows = min(max(self._side() // 10, ROWS[0]), ROWS[1])
+        self._codes, colors = to_ascii(pixels, rows, self._codes)
+        drawn = self._draw_ascii(self._codes, colors, max(int(shown / rows) // 2 * 2, 4), self._style)
+        return QImage(drawn, *drawn.shape[1::-1], drawn.shape[1] * 3, QImage.Format.Format_RGB888).copy()
+
+    @staticmethod
+    def _soft(pixels: np.ndarray) -> QImage:
         size = len(pixels)
         picture = QImage(pixels, size, size, QImage.Format.Format_RGBA8888)
-        self._picture = picture.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-        painter = QPainter(self._picture)
+        picture = picture.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        painter = QPainter(picture)
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
         painter.drawImage(0, 0, soft_edges(size))
         painter.end()
-        return True
+        return picture
 
     def _prepare(self):
         """Open the avatar in the right size. The first time takes seconds, because the driver prepares itself."""
         shown = self._side() * self.devicePixelRatioF()
-        wanted = (*self._wanted, next((size for size in SIZES if size >= shown * 0.85), SIZES[-1]))
+        size = SIZES[0] if self._style else next((size for size in SIZES if size >= shown * 0.85), SIZES[-1])
+        wanted = (*self._wanted, size)
         if wanted != self._open:
             self.close_avatar()
             name, still, size = wanted
@@ -124,10 +152,12 @@ class Portrait(Live):
     def draw(self, painter: QPainter):
         if self._picture.isNull():
             return self._draw_shadow(painter)
-        side = self._side()
-        place = QRectF((self.width() - side) / 2, self.height() - side, side, side)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.drawImage(place, self._picture)
+        side, screen = self._side(), self.devicePixelRatioF()
+        if self._style:
+            side = self._picture.width() / screen
+        left = round((self.width() - side) / 2 * screen) / screen  # on whole pixels of the screen
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, not self._style)
+        painter.drawImage(QRectF(left, self.height() - side, side, side), self._picture)
 
     def _draw_shadow(self, painter: QPainter):
         """Someone is coming: opening the avatar takes seconds the first time."""
@@ -166,7 +196,8 @@ class Face(QStackedWidget):
 
     def apply(self, s: dict):
         self.ring.set_theme(s["theme"] == "dark")
-        self.portrait.show_avatar(pick(s), calm(s))
+        self.portrait.show_avatar(pick(s), calm(s), s["ascii_color"] if s["mode"] == "ascii" else "",
+                                  s["theme"] == "dark")
         ring = s["mode"] == "ring" or self.portrait._wanted == self._broken
         self.setCurrentWidget(self.ring if ring else self.portrait)
 

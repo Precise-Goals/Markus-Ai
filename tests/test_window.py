@@ -168,6 +168,25 @@ class FaceTest(WindowTest):
         self.assertIs(self.face.currentWidget(), self.face.ring)
         self.assertTrue(avatar.closed)
 
+    def test_the_ascii_face_uses_whole_pixels_of_the_screen(self):
+        for theme_name in ("dark", "light"):
+            self.show(mode="ascii", theme=theme_name)
+            for side in (310, 457, 700):
+                self.face.resize(side, side)
+                self.face.portrait.step(0.03)
+                picture = self.face.portrait._picture
+                rows = len(self.face.portrait._codes)
+                self.assertEqual((picture.width() % rows, picture.width() == picture.height()), (0, True))
+                self.assertTrue(0.8 * side < picture.width() <= side and 24 <= rows <= 46, (side, picture.width()))
+
+    def test_ascii_on_light_is_dark_ink_on_the_window_background(self):
+        codes, colors = np.full((2, 4), ord("@"), np.uint8), np.full((2, 4, 3), 255, np.uint8)
+        codes[0, 0] = ord(" ")
+        for style in ("full", "mono", "none"):
+            picture = face.on_light(codes, colors, 12, style)
+            self.assertEqual(picture[0, 0].tolist(), [0xF5, 0xF5, 0xF7])
+            self.assertLess(picture.min(), 100)
+
     def test_reduced_motion(self):
         avatar = self.show(motion="reduced")
         self.face.on_event("word", "Hello")

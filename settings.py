@@ -42,8 +42,8 @@ SETTINGS = {
     "memory": Setting(True, "Remember past conversations"),
     "facts": Setting([], "What the assistant always remembers about you", longest=160, most=20),
     "theme": Setting("dark", "Window colors", choices=("dark", "light")),
-    "mode": Setting("avatar", "What the window shows: the talking avatar, or a ring that moves with the sound",
-                    choices=("avatar", "ring")),
+    "mode": Setting("avatar", "What the window shows: the talking avatar, the avatar drawn with characters, or a ring "
+                              "that moves with the sound", choices=("avatar", "ascii", "ring")),
     "motion": Setting("full", "How much moves. reduced keeps the avatar still, except for her mouth and expression",
                       choices=("full", "reduced")),
     "chat_model": Setting("", "Model for talking. Empty picks the standard one", longest=200),
