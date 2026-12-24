@@ -26,7 +26,7 @@ from contextlib import suppress
 from typing import List, Optional
 
 import psutil
-from PyQt6.QtCore import QEvent, Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QEvent, QFileSystemWatcher, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
@@ -672,8 +672,14 @@ class MarkusWindow(QWidget):
         frame.setContentsMargins(BORDER, BORDER, BORDER, BORDER)
         frame.addWidget(inside)
 
-        s = settings.load()
-        self.apply(s)
+        settings.DATA_ROOT.mkdir(parents=True, exist_ok=True)
+        self._watcher = QFileSystemWatcher([str(settings.DATA_ROOT)], self)
+        self._changed = QTimer(self, singleShot=True, interval=100, timeout=self._read_settings)
+        self._watcher.directoryChanged.connect(self._read_soon)  # the terminal replaces the file
+        self._watcher.fileChanged.connect(self._read_soon)  # an editor writes into it
+        self._shown = None
+        self._read_settings()
+        s = self._shown
         self.home = self.talk
         missing = self._check_missing_models()
         if not s["username"]:
@@ -688,9 +694,20 @@ class MarkusWindow(QWidget):
 
     def apply(self, s: dict):
         """Show these settings everywhere."""
+        self._shown = s
         self.setStyleSheet(theme.style_sheet(theme.colors(s)))
         for part in (self.title_bar, self.talk, self.settings_page):
             part.apply(s)
+
+    def _read_soon(self, _):
+        self._changed.start()
+
+    def _read_settings(self):
+        """Take over what the terminal, or the user with an editor, changed."""
+        self._watcher.addPath(str(settings.SETTINGS_FILE))  # a replaced file is a new one, which nobody watches yet
+        s = settings.load()
+        if s != self._shown:
+            self.apply(s)
 
     def _check_missing_models(self) -> List[str]:
         return [name for name, spec in REQUIRED_MODELS.items()

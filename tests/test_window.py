@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -686,6 +688,35 @@ class FrameTest(WindowTest):
         window.core.erase()
         FakeCore.made.memory.erase.assert_called_once_with()
         FakeCore.made.brain.turns.clear.assert_called_once_with()
+
+    def test_changes_in_the_terminal_arrive_in_the_open_window(self):
+        window = self.open()
+        for theme_name in ("light", "dark"):  # the second one proves that the replaced file is still watched
+            code = f"import settings; settings.update(ai_name='Nova {theme_name}', theme='{theme_name}')"
+            subprocess.run([sys.executable, "-c", code], check=True, env={**os.environ, "MARKUS_DATA": str(settings.DATA_ROOT)})
+            wait(self, lambda: window.talk.status.text() == f"Nova {theme_name} is listening")
+            self.assertIn(getattr(theme, theme_name.upper())["back"], window.styleSheet())
+
+    def test_changes_made_with_an_editor_arrive_too(self):
+        window = self.open()
+        QTest.qWait(150)
+        settings.SETTINGS_FILE.write_text('{"ai_name": "Iris"}', "utf-8")
+        wait(self, lambda: window.talk.status.text() == "Iris is listening")
+
+    def test_a_change_elsewhere_does_not_take_away_what_someone_is_typing(self):
+        window = self.open()
+        window.activateWindow()
+        window.toggle_settings()
+        window.settings_page.names.setCurrentRow(1)
+        name = window.settings_page.sections[1].fields[0].control
+        name.setFocus()
+        name.selectAll()
+        QTest.keyClicks(name, "Sol")
+        settings.update(ai_name="Nova", persona="witty")
+        wait(self, lambda: window._shown["persona"] == "witty")
+        self.assertEqual(name.text(), "Sol")
+        QTest.keyClick(name, Qt.Key.Key_Return)
+        self.assertEqual((settings.load()["ai_name"], settings.load()["persona"]), ("Sol", "witty"))
 
     def test_every_border_resizes(self):
         window = self.open()
