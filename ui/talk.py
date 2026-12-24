@@ -2,9 +2,10 @@
 
 from collections import deque
 
-from PyQt6.QtCore import QDateTime, QLocale, QRectF, QSize, Qt, QTimer
+from PyQt6.QtCore import QDateTime, QLocale, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QTextBlockFormat, QTextCharFormat, QTextCursor
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QTextEdit, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QStackedWidget, QTextEdit, QVBoxLayout,
+                             QWidget)
 
 from features.terminal_face import STATES
 from ui import theme
@@ -119,6 +120,12 @@ class Words(QTextEdit):
             latest = latest and who != USER
             block = block.previous()
 
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Space:
+            event.ignore()  # it wakes the assistant. Page down scrolls too
+        else:
+            super().keyPressEvent(event)
+
     def paintEvent(self, event):
         super().paintEvent(event)
         if self.verticalScrollBar().value():  # lines leave softly at the top
@@ -131,6 +138,9 @@ class Words(QTextEdit):
 
 
 class TalkPage(QWidget):
+    typed = pyqtSignal(str)
+    woken = pyqtSignal()
+
     def __init__(self):
         super().__init__()
         self._name, self._state, self._awake, self._answering = "", "STANDBY", False, False
@@ -150,7 +160,21 @@ class TalkPage(QWidget):
         self.below = QStackedWidget()  # the greeting makes room for the conversation, and her face stays in place
         self.below.addWidget(welcome)
         self.below.addWidget(self.words)
-        self.below.setMaximumWidth(720)
+        self.input, self._sent = QLineEdit(maxLength=2000), ""
+        self.input.returnPressed.connect(self._send)
+        self.wake = theme.button("Talk", self.woken.emit, "main")
+        self.wake.setToolTip("Talk (Space)")
+        self.wake.hide()
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for widget in (self.input, theme.button("Send", self._send), self.wake):
+            row.addWidget(widget)
+        column = QWidget(maximumWidth=720)
+        words = QVBoxLayout(column)
+        words.setContentsMargins(0, 0, 0, 0)
+        words.setSpacing(12)
+        words.addWidget(self.below)
+        words.addLayout(row)
 
         doing = QHBoxLayout()
         doing.setSpacing(8)
@@ -160,7 +184,7 @@ class TalkPage(QWidget):
         doing.addStretch()
         middle = QHBoxLayout()
         middle.addStretch(1)
-        middle.addWidget(self.below, 100)
+        middle.addWidget(column, 100)
         middle.addStretch(1)
         page = QVBoxLayout(self)
         page.setContentsMargins(24, 8, 24, 24)
@@ -175,6 +199,8 @@ class TalkPage(QWidget):
     def apply(self, s: dict):
         self._name = s["ai_name"]
         self.title.setText(f"Welcome back, {s['username']}" if s["username"] else "Welcome")
+        self.input.setPlaceholderText(f"Type to {self._name}")
+        self.input.setAccessibleName(f"Message to {self._name}")
         self.words.apply(theme.colors(s), plain=s["mode"] == "ascii")
         self.status.setFont(theme.console_font() if s["mode"] == "ascii" else QFont())
         self.sound.setVisible(s["mode"] != "ascii")  # that view is just the face and simple text
@@ -197,11 +223,30 @@ class TalkPage(QWidget):
             self._awake = True
             if kind == "heard":
                 self.words.heard(value)
+                if value == self._sent:
+                    self._release(taken=True)
             else:
                 self.words.word(value, first=not self._answering)
             self._answering = kind == "word"
         elif kind == "answer":
             self._answering = False
+        elif kind == "error":
+            self._release()
+
+    def _send(self):
+        text = " ".join(self.input.text().split())
+        if text and not self.input.isReadOnly():
+            self._sent = text
+            self.input.setText(text)
+            self.input.setReadOnly(True)  # it stays visible until the assistant takes it
+            self.typed.emit(text)
+
+    def _release(self, taken: bool = False):
+        self.input.setReadOnly(False)
+        if taken:
+            if self.input.text() == self._sent:
+                self.input.clear()
+            self._sent = ""
 
     @property
     def resting(self) -> bool:
@@ -211,11 +256,14 @@ class TalkPage(QWidget):
     def ended(self):
         """The conversation could not start."""
         self._awake = False
+        self._release()
+        self.wake.hide()
         self.status.setText(f"{self._name} is not running")
 
     def _show_state(self):
         doing = STATES[self._state] if self._awake else "waking up"
-        self.status.setText(f"{self._name} is {doing}{'. Press Space to talk' if self.resting else ''}")
+        self.status.setText(f"{self._name} is {doing}")
+        self.wake.setVisible(self.resting)
 
     def _show_time(self):
         now = QDateTime.currentDateTime()

@@ -267,16 +267,34 @@ class CoreThread(QThread):
     def __init__(self):
         super().__init__()
         self.core = None
+        self._ready = threading.Event()
 
     def run(self):
         try:
             from markus_core import MarkusCore  # takes seconds, so not before the window is there
 
-            self.core = MarkusCore(self.event.emit)
+            self.core = MarkusCore(self._report)
             self.core.start()
         except Exception as e:
             self.event.emit("error", f"Markus could not start ({e}). Close this window, then open it again.")
             self.failed.emit()
+
+    def _report(self, kind: str, value):
+        if kind == "answer":  # the greeting is the first one
+            self._ready.set()
+        self.event.emit(kind, value)
+
+    def ask(self, text: str):
+        """Answer a typed message beside the window. A second message interrupts the answer to the first."""
+        threading.Thread(target=self._ask, args=(text,), daemon=True).start()
+
+    def _ask(self, text: str):
+        while not self._ready.wait(0.1) and self.isRunning():
+            pass  # an answer before the greeting would start a second engine
+        if self.core:
+            self.core.respond(text)
+        else:
+            self.event.emit("error", "Markus is not running. Close this window, then open it again.")
 
     def stop(self):
         """End everything within two seconds. A model that is still loading does not hold the program up."""
@@ -330,6 +348,8 @@ class CoreThread(QThread):
         """Listen again after a long silence."""
         if self.core and self.core.ear:
             self.core.ear.resume()
+        else:
+            self.event.emit("error", "I can't hear you now. You can still type to me.")
 
 
 # ------------------------------------------------------------------------------
@@ -663,6 +683,8 @@ class MarkusWindow(QWidget):
         self.core.event.connect(self.talk.on_event)
         self.core.event.connect(self._on_event)
         self.core.failed.connect(self.talk.ended)
+        self.talk.typed.connect(self.core.ask)
+        self.talk.woken.connect(self.core.wake)
         self.talk.face.failed.connect(lambda problem: self.notices.check("face", problem))
         self.core.event.connect(self.settings_page.preview.on_event)
         for page in (self.talk, self.settings_page):
@@ -703,6 +725,7 @@ class MarkusWindow(QWidget):
         else:
             self.core.start()
         self.pages.setCurrentWidget(self.home)
+        self.home.setFocus()
 
     def apply(self, s: dict):
         """Show these settings everywhere."""
@@ -716,6 +739,8 @@ class MarkusWindow(QWidget):
     def _on_event(self, kind: str, value):
         if kind == "error":
             self.notices.report(value)
+        elif kind == "bye":
+            self.close()
         elif kind == "state" and self.core.core.memory:
             self.notices.check("memory", self.core.core.memory.problem)
 
@@ -769,8 +794,16 @@ class MarkusWindow(QWidget):
 
     def keyPressEvent(self, event):
         """Only keys that the focused control does not need arrive here."""
-        if event.key() == Qt.Key.Key_Space and self.pages.currentWidget() is self.talk and self.talk.resting:
-            self.core.wake()
+        if self.pages.currentWidget() is not self.talk:
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self.talk.setFocus()  # leaves the text field, so that Space wakes her again
+        elif event.key() == Qt.Key.Key_Space:
+            if self.talk.resting:
+                self.core.wake()
+        elif event.text().isprintable() and event.text() and not self.talk.input.isReadOnly():
+            self.talk.input.setFocus()  # start typing anywhere
+            self.talk.input.insert(event.text())
 
     def _edges(self, place) -> Qt.Edge:
         edges = Qt.Edge(0)

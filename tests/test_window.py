@@ -247,8 +247,8 @@ class TalkTest(WindowTest):
         self.assertEqual(self.page.status.text(), "Luna is looking at your screen")
         self.assertFalse(self.page.resting)
         self.tell(("state", "STANDBY"))
-        self.assertEqual(self.page.status.text(), "Luna is resting. Press Space to talk")
-        self.assertTrue(self.page.resting)
+        self.assertEqual(self.page.status.text(), "Luna is resting")
+        self.assertTrue(self.page.resting and self.page.wake.isVisible())
 
     def test_only_the_latest_exchange_is_bright(self):
         self.tell(("heard", "One"), ("word", "First"), ("answer", ""), ("heard", "Two"), ("word", "Second"))
@@ -608,6 +608,12 @@ class FakeCore:
         self.on_event("state", "LISTENING")
         self.over.wait(10)
 
+    def respond(self, text):
+        self.asked.append(text)
+        self.on_event("heard", text)
+        if text == "bye":
+            self.on_event("bye", "")
+
     def shutdown(self):
         self.over.set()
 
@@ -673,6 +679,68 @@ class FrameTest(WindowTest):
         window.talk.on_event("state", "STANDBY")
         QTest.keyClick(window, Qt.Key.Key_Space)
         FakeCore.made.ear.resume.assert_called_once_with()
+
+    def test_a_typed_message_is_answered(self):
+        window = self.open()
+        self.assertIsNot(window.focusWidget(), window.talk.input)
+        QTest.keyClicks(window, "hi")  # starts typing without a click into the field
+        self.assertIs(window.focusWidget(), window.talk.input)
+        QTest.keyClicks(window.talk.input, "  there")
+        QTest.keyClick(window.talk.input, Qt.Key.Key_Return)
+        wait(self, lambda: window.talk.words.toPlainText() == "Hello.\nhi there")
+        self.assertEqual((FakeCore.made.asked, window.talk.input.text()), (["hi there"], ""))
+        QTest.keyClick(window.talk.input, Qt.Key.Key_Return)
+        QTest.qWait(50)
+        self.assertEqual(FakeCore.made.asked, ["hi there"], "an empty message was sent")
+
+    def test_space_in_the_message_does_not_wake_her(self):
+        window = self.open()
+        window.talk.on_event("state", "STANDBY")
+        window.talk.input.setFocus()
+        QTest.keyClick(window.talk.input, Qt.Key.Key_Space)
+        FakeCore.made.ear.resume.assert_not_called()
+        QTest.keyClick(window.talk.input, Qt.Key.Key_Escape)
+        QTest.keyClick(window, Qt.Key.Key_Space)
+        window.talk.wake.click()
+        self.assertEqual(FakeCore.made.ear.resume.call_count, 2)
+
+    def test_a_message_waits_for_the_greeting(self):
+        greeted = threading.Event()
+
+        def start(core):
+            greeted.wait(5)
+            core.on_event("answer", "Hello.")
+            core.over.wait(10)
+
+        with patch.object(FakeCore, "start", start):
+            window = app.MarkusWindow()
+            self.addCleanup(window.close)
+            window.show()
+            window.talk.input.setText("hi")
+            window.talk._send()
+            QTest.qWait(300)
+            self.assertEqual((FakeCore.made.asked, window.talk.input.text(), window.talk.input.isReadOnly()), ([], "hi", True))
+            window.talk.on_event("error", "I can't hear you.")
+            self.assertEqual(window.talk.input.text(), "hi")
+            greeted.set()
+            wait(self, lambda: FakeCore.made.asked == ["hi"] and window.talk.input.text() == "")
+
+    def test_a_message_is_kept_when_nobody_can_answer(self):
+        with patch.object(markus_core, "MarkusCore", side_effect=OSError("no space left")):
+            window = app.MarkusWindow()
+            self.addCleanup(window.close)
+            window.show()
+            wait(self, lambda: window.talk.status.text() == "Luna is not running")
+            window.talk.input.setText("hi")
+            window.talk._send()
+            wait(self, lambda: "Markus is not running" in window.notices.text.text())
+        self.assertEqual((window.talk.input.text(), window.talk.input.isReadOnly()), ("hi", False))
+
+    def test_saying_goodbye_closes_the_window(self):
+        window = self.open()
+        window.core.ask("bye")
+        wait(self, lambda: not window.isVisible())
+        self.assertTrue(FakeCore.made.over.is_set())
 
     def test_a_sample_does_not_reach_the_microphone(self):
         window = self.open()
@@ -744,6 +812,21 @@ class FrameTest(WindowTest):
             window.show()
             wait(self, lambda: window.talk.status.text() == "Luna is not running")
         self.assertIn("could not start (no space left)", window.notices.text.text())
+
+    def test_without_a_microphone_she_still_answers(self):
+        def start(core):  # returns, because there is nothing to listen to
+            for event in (("state", "STANDBY"), ("word", "Hello."), ("answer", "Hello."), ("state", "SPEAKING"),
+                          ("state", "STANDBY")):
+                core.on_event(*event)
+
+        with patch.object(FakeCore, "start", start):
+            window = app.MarkusWindow()
+            self.addCleanup(window.close)
+            window.show()
+            wait(self, lambda: window.core.isFinished() and window.talk.status.text() == "Luna is resting")
+        FakeCore.made.ear = None
+        window.talk.wake.click()
+        self.assertIn("You can still type to me", window.notices.text.text())
 
     def test_an_avatar_that_cannot_be_shown_is_explained_until_it_is_solved(self):
         with patch.object(face, "AvatarRenderer", side_effect=AvatarError("Haru is not installed.")):

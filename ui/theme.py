@@ -80,6 +80,7 @@ def style_sheet(c: dict) -> str:
                  placeholder-text-color: {c['muted']};
                  selection-background-color: {c['accent']}; selection-color: {c['back']}; }}
     QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{ border: 2px solid {c['accent']}; padding: 8px 12px; }}
+    QLineEdit:read-only {{ color: {c['muted']}; }}
     QComboBox::drop-down {{ border: none; width: 32px; }}
     QComboBox QAbstractItemView {{ background: {c['panel']}; border: 1px solid {c['edge']}; outline: none;
                                    selection-background-color: {c['chosen']}; selection-color: {c['text']}; }}
