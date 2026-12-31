@@ -6,24 +6,8 @@ handling English, Hindi, and code-switched Hinglish.
 Cleanly yields string transcripts to the Cognitive Router via non-blocking callbacks.
 """
 
-import collections
-import os
-import queue
-import sys
-import threading
-import time
 from typing import Callable, Optional
-import numpy as np
-import sounddevice as sd
 
-from config import (
-    DEEP_LISTEN_PAUSE_SEC,
-    MIC_RMS_THRESHOLD,
-    PRE_ROLL_CHUNKS,
-    TURN_PAUSE_SEC,
-    VAD_SPEECH_CONT,
-    VAD_SPEECH_START,
-)
 from speech.speech_to_text import ConversationalSTT
 from sysutils import safe_print
 
@@ -77,10 +61,6 @@ class MarkusEar:
     def resume(self):
         """Resumes active listening once response concludes."""
         self._stt.resume_listening()
-
-    def set_deep_listening(self, enabled: bool):
-        """Enables extended pause tolerance for long dictations."""
-        self._stt.set_deep_listening(enabled)
 
     def stop(self):
         """Clean teardown of PortAudio streams."""

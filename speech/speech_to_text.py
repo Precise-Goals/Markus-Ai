@@ -34,7 +34,6 @@ os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 
 import settings
 from config import (
-    DEEP_LISTEN_PAUSE_SEC,
     MIC_RMS_THRESHOLD,
     PRE_ROLL_CHUNKS,
     TURN_PAUSE_SEC,
@@ -64,7 +63,7 @@ def setup_cuda_dlls():
 
 setup_cuda_dlls()
 
-from config import PROJECT_ROOT, MODELS_DIR
+from config import MODELS_DIR
 from Core.downloads import speech_model
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.environ["HF_HOME"] = MODELS_DIR
@@ -147,7 +146,6 @@ class ConversationalSTT:
         self.state_lock = threading.Lock()
         self.running = False
         self.muted = False
-        self.deep_listening = False
 
         self.audio_queue = queue.Queue()
         self.transcribe_queue = queue.Queue()
@@ -225,13 +223,6 @@ class ConversationalSTT:
             self.muted = False
             self.state = self.STATE_LISTENING
             self.on_listening()
-
-    def set_deep_listening(self, enabled: bool):
-        """Enable or disable deep listening / long dictation mode."""
-        with self.state_lock:
-            self.deep_listening = enabled
-            self.idle_silence_time = 0.0
-            self.blank_pause_count = 0
 
     def on_keyboard_interaction(self):
         """Called whenever the user presses any key."""
@@ -412,16 +403,15 @@ class ConversationalSTT:
                         self.idle_silence_time = 0.0
                         self.blank_pause_count = 0
                     else:
-                        if not self.deep_listening:
-                            self.idle_silence_time += chunk_sec
-                            if self.idle_silence_time >= BLANK_PAUSE_SEC:
-                                self.idle_silence_time = 0.0
-                                self.blank_pause_count += 1
+                        self.idle_silence_time += chunk_sec
+                        if self.idle_silence_time >= BLANK_PAUSE_SEC:
+                            self.idle_silence_time = 0.0
+                            self.blank_pause_count += 1
 
-                                if self.blank_pause_count >= MAX_BLANK_PAUSES:
-                                    self.state = self.STATE_SLEEPING
-                                    self.pre_roll.clear()
-                                    self.on_sleep()
+                            if self.blank_pause_count >= MAX_BLANK_PAUSES:
+                                self.state = self.STATE_SLEEPING
+                                self.pre_roll.clear()
+                                self.on_sleep()
 
                 elif self.state == self.STATE_SPEAKING:
                     self.speech_chunks.append(audio_flat)
@@ -431,8 +421,7 @@ class ConversationalSTT:
                     else:
                         self.post_speech_silence += chunk_sec
 
-                        pause_limit = DEEP_LISTEN_PAUSE_SEC if self.deep_listening else TURN_PAUSE_SEC
-                        if self.post_speech_silence >= pause_limit:
+                        if self.post_speech_silence >= TURN_PAUSE_SEC:
                             trailing_chunks = int(self.post_speech_silence / chunk_sec)
                             keep_padding = 2
                             trim_count = max(0, trailing_chunks - keep_padding)

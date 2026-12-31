@@ -98,11 +98,7 @@ VAD_SPEECH_CONT = float(os.getenv("VAD_SPEECH_CONT", "0.38"))
 #    - Snappy: 0.60s | Comfortable: 0.70s (Calibrated) | Relaxed: 0.85s
 TURN_PAUSE_SEC = float(os.getenv("TURN_PAUSE_SEC", "0.70"))
 
-# 5. Deep Listening Pause ("Listen carefully" mode):
-#    Extended pause tolerance (seconds) allowing long multi-sentence explanations without cutoffs.
-DEEP_LISTEN_PAUSE_SEC = 1.60
-
-# 6. Pre-Roll Buffer:
+# 5. Pre-Roll Buffer:
 #    Buffers ~320ms before voice onset so the very first consonant is never clipped.
 PRE_ROLL_CHUNKS = 10
 
