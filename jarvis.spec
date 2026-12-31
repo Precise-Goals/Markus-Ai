@@ -18,7 +18,6 @@ project_dir = os.path.abspath(SPECPATH)
 datas = [
     (os.path.join(project_dir, "assets"), "assets"),
     (os.path.join(project_dir, "config", "fonts"), os.path.join("config", "fonts")),
-    (os.path.join(project_dir, "data"), "data"),
     (os.path.join(project_dir, "basics"), "basics"),
     (os.path.join(project_dir, "LICENSE"), "."),
     (os.path.join(project_dir, "README.md"), "."),
