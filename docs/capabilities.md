@@ -1,71 +1,53 @@
-# Current capabilities
+# Capabilities
 
-Markus is a single-user Windows voice assistant. Risk numbers (R1, R2...) refer
-to [risks.md](risks.md).
+Markus is a Windows voice companion for one person. Risk numbers refer to [risks.md](risks.md).
 
 ## How a request flows
 
 ```text
-Microphone
-  -> noise gate + Silero VAD       speech/speech_to_text.py
-  -> Whisper large-v3-turbo        speech/speech_to_text.py
-  -> the model picks a tool        Core/tools.py
-       |- open_app                 -> features/apps.py    -> spoken directly
-       |- system_status            -> spoken directly
-       |- web_search               -> DuckDuckGo results  -> the model answers
-       |- look_at_screen           -> features/vision.py  -> the model answers
-       `- anything else            -> ChromaDB lookup     -> the model answers
-  -> Edge TTS, sentence by sentence   speech/voice_layer.py
-  -> interaction log + ChromaDB       Core/memory_vault.py
+Microphone -> noise gate, Silero VAD, Whisper     speech/speech_to_text.py
+Keyboard ----------------------------------.
+                                            v
+  MarkusCore.respond()                             markus_core.py
+  -> the model picks one tool                      Core/tools.py
+       |- open_app, system_status, remember        -> answered directly
+       |- web_search, look_at_screen               -> the model answers from the result
+       `- chat                                     -> memories, facts, recent talk -> the model answers
+  -> mood, words and sound level as events         -> window (ui/) or terminal (features/terminal_face.py)
+  -> voice, sentence by sentence                   speech/voice_layer.py
+  -> only plain chat is stored                     Core/memory_vault.py
 ```
 
-`markus_core.py` runs this flow. `app.py` is the desktop window around it, and
-`main.py` starts the same flow in a terminal.
+The window and the terminal share `%LOCALAPPDATA%\Markus` and one llama.cpp engine.
 
-## Feature status
+## What works and how it was checked
 
-"Working" means the code path is complete; see the caveats.
+"Real" means run with the real part on a GTX 1650. "Test" means covered by automatic tests with a stand-in.
 
-| Feature | Status | Notes |
+| Feature | Checked | Notes |
 | :--- | :--- | :--- |
-| Speech to text (English, Hindi, Hinglish) | Partial | Input audio is damaged (R2); one error mutes the mic (R3) |
-| Local answers with Qwen 2.5 1.5B | Working from source | Expected to fail in the `.exe` (R4). No chat history is sent (R12) |
-| Spoken replies | Working, online only | Text goes to Microsoft; silent without internet (R7) |
-| Hindi voice selection | Working | Chosen when the text contains Devanagari |
-| Web search | Working from source, online only | The model decides when to search. Reads DuckDuckGo HTML, so a page change can break it, and DuckDuckGo sometimes refuses automatic searches |
-| CPU, RAM, disk, battery status | Working | Read when the model picks this tool |
-| Opening apps by name | Working | Installed apps and files the user added; asks when two fit |
-| Looking at the screen | Working with a vision model | One picture of the active monitor, never saved |
-| Long-term recall | Working | Similarity search over past exchanges; stores the first 120 characters of a reply |
-| Self-knowledge | Working | Indexes the main README, including its outdated claims |
-| Sleep after silence, wake on key press | Working | About 9 seconds of silence; any key wakes it |
-| Desktop window, themes, onboarding | Working from source | Startup failures are not shown (R8) |
-| Model download with checksum | Partial | Qwen lands where the brain does not look (R6) |
-| Packaged `Markus.exe` | Not ready to share | R4, R5, R6 |
+| Typing in the terminal, with face, greeting and goodbye | Real | From source and from the package |
+| Local model through llama.cpp, own GGUF files | Real | Gemma 4 E2B and Qwen 2.5 1.5B |
+| Downloads that continue after a stop, with checksums | Real and test | The engine and all four avatars were installed again on 2027-01-01 |
+| Speech recognition in English and Hindi | Real | With computer voices, not with a microphone |
+| Online voice with offline fallback | Real and test | |
+| Live avatar with lips, moods, glances and blinking | Real | Wanko has no moods, Ren has four of six |
+| ASCII mode in window and terminal | Real | |
+| Settings, memory, apps and models in both programs | Test, commands real | A change in one appears in the other |
+| Tool choice in English, Hindi and Hinglish | Real | See [metrics.md](metrics.md) |
+| Opening apps by name, adding and blocking | Test | Starting a real app was not part of the checks |
+| Looking at the screen | Real, weak | See R17 |
+| Web search | Real, unreliable | See R18 |
+| Package with `Markus.exe` and `markus-ai.exe` | Real | Starts with an empty data folder; no private files |
 
-## Documented in the README but not active
+## Not checked
 
-These exist only in `MarkusAssistant` (`main.py`), which is never started (R10):
+- A long conversation with a real microphone and real speakers.
+- Another computer, another graphics card, or a computer without one.
+- Unplugging the microphone or speakers during a talk; tests only simulate it.
 
-- "remember ..." and "note ..."
-- "listen carefully" dictation
-- "bye markus" shutdown
-- AI-generated startup greeting
+## Not possible
 
-Other claims that do not hold today:
-
-| Claim | Reality |
-| :--- | :--- |
-| 100% offline, no cloud | Speech and search need the internet |
-| Context shrinks under memory pressure | The new value is stored but never used |
-| Loopback enforcement | `enforce_local_path` is never called |
-| `user_preferences.json` is updated each turn | Nothing calls the save function |
-| Whisper uses 450 MB of VRAM or less | Unmeasured; the code's own comment says about 1.5 GB |
-
-## Requirements
-
-- Windows 10 or 11, 64-bit.
-- Python 3.12 or 3.14. The pinned packages do not resolve on 3.15.
-- NVIDIA GPU with 4 GB for normal speed. Whisper has a CPU fallback.
-- `models/llama-cpp/llama-server.exe`, which must be supplied by hand.
-- Internet for speech output, search and the first model download.
+- Speaking while Markus speaks, a wake word, timers and reminders.
+- "Listen carefully" dictation from the first version. It never worked in the window and was removed.
+- Linux and macOS.

@@ -3,49 +3,50 @@
 Severity: **Critical** stops the product or exposes private data. **High**
 breaks a main feature. **Medium** gives wrong or confusing results.
 
-## Open defects
+## Open
 
-| ID | Severity | Problem | Where | Fix | Evidence |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| R1 | Critical | The development `.venv` points to a removed Python 3.14 | `.venv/pyvenv.cfg` | Rebuild on 3.12 or 3.14 | Tested |
-| R2 | High | The VAD call zeroes the last 64 of every 512 samples sent to Whisper | `speech/speech_to_text.py:375` | Pass `audio_flat.copy()` | Tested |
-| R3 | Critical | One transcription error leaves the mic muted until restart | `speech/speech_to_text.py:339` | Log it, call `resume_listening()` | Tested |
-| R4 | Critical | No console in the `.exe`, so printing tokens crashes each AI answer and leaks a thread | `markus_core.py:156,181`, `speech/voice_layer.py:171` | Use `safe_print`; send the stop signal in `finally` | Tested in simulation |
-| R5 | Critical | The build bundles `data/`: conversation log, vector database, notes | `jarvis.spec` | Remove the `data` entry, rebuild, do not share old builds | Tested |
-| R6 | Critical | Fresh install: Qwen is saved to a path the brain does not read, and `llama-server.exe` is not supplied | `app.py:101`, `Core/brain_engine.py:20,82` | One shared path; fail loudly when a file is missing | Read |
-| R7 | High | Replies are sent to Microsoft despite the offline promise; silent when offline | `speech/voice_layer.py:95` | Fall back to `pyttsx3`; correct the README | Read |
-| R8 | High | Startup and AI errors are never shown | `app.py:746,1441`, `Core/brain_engine.py:154` | Connect `status_update`; report brain errors | Read |
-| R9 | High | Profile and memory files are tracked in a **public** repository | `jarvis_memory/`, `config/user_profile.json`, `data/memory.txt` | `git rm --cached` and ignore them | Tested |
-| R10 | High | README commands are not wired into the running app | `main.py:177`, `markus_core.py:107` | Move them into `MarkusCore` | Read |
-| R12 | Medium | Follow-up questions lack recent chat history | `Core/brain_engine.py:128` | Send the last few turns within the token limit | Read |
-| R13 | Medium | Cancel then Resume can run two downloads on one file | `app.py:1114,1136` | Wait for the old worker to stop | Read |
-| R14 | Medium | The memory guard cannot see Qwen or Whisper usage | `sysutils/guardian.py` | Remove it or read `nvidia-smi` | Read |
-| R15 | Medium | No automated tests | whole repo | Start with R2, R3, R10, R11 | Tested |
-| R16 | Medium | An old second pipeline and unused downloads remain | `main.py`, `Core/LLM.py`, `speech/text_to_speech.py` | Delete after R10 | Read |
-
-R9 detail: the tracked files currently hold a first name and one profile record;
-`memory.txt` has only its header. The conversation log is ignored by git, and
-no Hugging Face token was found in history. Untracking files does not remove
-them from past commits.
-
-R10 detail: `is_exit_command` must be fixed before it is wired in. It matches by
-prefix, so "quite a nice day" would shut Markus down.
+| ID | Severity | Problem | What to do |
+| :--- | :--- | :--- | :--- |
+| R1 | High | The development `.venv` on the author's computer points to a removed Python | Delete it and follow "Start" in the README with Python 3.12 |
+| R5b | High | Builds from before 2027, such as an old `dist/Markus.exe`, contain the private `data/` folder | Never share them; delete them |
+| R9b | Medium | Past commits of the public repository still hold a first name and one profile record | Rewrite the history only if that matters; it breaks existing copies |
+| R17 | High | The standard model reads small text on a full screen badly: at most 3 of 8 questions right | Picture only the active window, give the model more image tokens, or use the text recognition of Windows |
+| R18 | High | DuckDuckGo often refuses automatic searches. Markus says so and does not guess | Use an official search service; it needs an account and a key |
+| R19 | Medium | "Erase" removes past conversations, but the number form of erased sentences can stay in ChromaDB's own queue | Delete `%LOCALAPPDATA%\Markus` to be sure |
+| R20 | Medium | Settings and memories are not encrypted | Use Windows device encryption |
 
 ## Future risks
 
-| ID | Risk | Trigger | Impact | Prevention |
-| :--- | :--- | :--- | :--- | :--- |
-| F1 | Edge TTS stops working | `edge-tts` uses an unofficial Microsoft endpoint | No voice | Working offline fallback |
-| F2 | Search breaks | DuckDuckGo changes its HTML or blocks requests | Empty results | Detect zero results and say so; use an official API if needed |
-| F3 | GPU runs out of memory | A larger model, longer context, or a game on the same 4 GB card | Errors that trigger R3 | Fix R3; measure total VRAM before any model change |
-| F4 | Private history keeps growing | Every exchange is stored unencrypted, forever | Larger leak, noisier recall | Add a clear-history command and a retention limit |
-| F5 | Web text steers the model | Search results go straight into the system prompt | Misleading answers; dangerous once tools can act | Keep web text out of the system prompt; confirm before any action |
-| F6 | Wrong server answers | Any healthy service on port 8080 is trusted | Chats sent to another local program | Use a free port chosen at startup |
-| F7 | Python or package drift | New Python release or removed package | Install fails, as in R1 | Pin the Python version; test a clean install |
-| F8 | Mistakes stored as memory | Misheard speech and wrong answers are saved and reused | Errors repeat | Store explicit notes separately; allow deletion |
-| F9 | Third-party licence terms | Selling or distributing builds that include PyQt6 (GPL or commercial) and other packages | Legal exposure | Review all licences before release |
+| ID | Risk | Trigger | Protection today |
+| :--- | :--- | :--- | :--- |
+| F1 | The online voice stops working | `edge-tts` uses an unofficial Microsoft service | Falls back to a Windows voice |
+| F3 | Memory runs out | A larger model, or a game at the same time | `doctor` warns below 3 GB; the engine chooses how much goes to the graphics card |
+| F5 | Text from the web or the screen steers the model | It is written to look like orders | It never reaches the tool choice or the stored memories |
+| F7 | A package changes | New releases | Every version is pinned, for Python 3.12 |
+| F8 | Mistakes stored as memory | Misheard speech | Facts are read back aloud and can be deleted |
+| F9 | Licence terms | Selling Markus | PyQt6 is GPL or commercial, and Live2D has its own terms: review both first |
+| F10 | A download moves or disappears | llama.cpp, Hugging Face or Live2D change an address | Fixed versions and checksums; a clear message; own GGUF files still work |
+| F11 | More avatars are wanted | Live2D's licence forbids an app that loads any avatar | Four fixed avatars; ask Live2D before adding a loader |
 
 ## Closed
 
-- **R11:** "battery" or "storage" in any question returned system status. The model now picks the
-  tool (`Core/tools.py`), so these words no longer matter.
+| ID | Was | Now |
+| :--- | :--- | :--- |
+| R2 | Part of the recorded sound was erased before recognition | The detector gets a copy |
+| R3 | One recognition error left the microphone off | It listens again after every error |
+| R4 | Printing crashed answers in the `.exe` | Safe printing; the package was run |
+| R5 | Builds contained private data | Removed; `tests/check_package.py` refuses such a build |
+| R6 | A fresh install could not find its model or engine | One list of downloads with one place each |
+| R7 | Replies went to Microsoft unmentioned; silent offline | Stated in README and settings, `voice_engine offline`, automatic fallback |
+| R8 | Errors were not shown | The window and the terminal show every error as a sentence |
+| R9 | Personal files were tracked in git | Untracked and ignored (see R9b) |
+| R10 | README commands did nothing | Rewritten; every documented terminal command was run |
+| R11 | "Battery" in any question returned the system status | The model picks the tool |
+| R12 | Follow-up questions had no context | Recent talk is sent within the token limit |
+| R13 | Two downloads could write one file | One at a time, also across programs |
+| R14 | The memory guard saw nothing | Replaced by the real graphics memory |
+| R15 | No tests | 383 automatic tests |
+| R16 | An old second pipeline | Removed |
+| F2 | A failed search looked like an empty one | Said openly (see R18) |
+| F4 | History grew forever and could not be deleted | It can be switched off and erased |
+| F6 | Any program on port 8080 was trusted | Free port and a secret key at every start |

@@ -1,69 +1,33 @@
-# Improvement metrics
+# Metrics
 
-Targets are proposals. Baselines marked "Unmeasured" need a first reading before
-anyone claims an improvement.
+Targets are proposals. Compare only runs on the same hardware: here a GTX 1650 (4096 MiB).
 
-## Measured baseline
+## Measured now
 
-Taken 2026-12-24 on a GTX 1650 (4096 MiB), driver 621.47: Qwen 2.5 1.5B Q4_K_M,
-`llama-server`, 2048-token context, all layers on the GPU, Whisper not loaded.
-Five short prompts, up to 128 tokens each, prompt cache off.
+| Metric | Result | How |
+| :--- | :--- | :--- |
+| Right tool, English, Hindi and Hinglish | 93 of 96 phrases, 0.17 s each (median) | `python -m tests.measure_tools` |
+| Right answer language, English and Hindi | 32 of 32 (25 before) | Real model |
+| Reading a busy 1920x1080 screen | 1 of 8 right at 1024 px, 3 of 8 at 1536 px | A made-up screen, 10 to 16 s per answer |
+| First tool choice after a start, then later ones | 9.5 s, then 0.6 s | The model now warms up during the greeting |
+| Greeting on screen after starting `markus-ai chat` | 6.9 s | Package, Qwen 2.5 1.5B, one run |
+| Recognizing one short sentence | 1.8 s | Computer voice, three of three sentences right |
+| Private files in a build | 0 (12 before) | `python tests/check_package.py` |
+| Package on disk | 2.4 GB | 2.0 GB of it is NVIDIA's CUDA for speech recognition |
+| Automatic tests | 383 (0 before) | `python -m unittest discover tests` |
+| Standard downloads | 4.4 GB, plus 0.6 GB for looking at the screen | |
 
-| Metric | Result |
-| :--- | :--- |
-| Model server ready | 6.3 s (one run) |
-| Time to first token | median 237 ms, range 234-311 ms |
-| Generation speed | median 91.3 tokens/s, range 74.7-92.6 |
-| Added GPU memory | 1055 MiB (352 before, 1407 after) |
+## First version
 
-This is the language model alone. It is not the delay a user feels.
+Taken 2026-12-24 with Qwen 2.5 1.5B Q4_K_M, 2048-token context, everything on the graphics card, Whisper not loaded:
+engine ready after 6.3 s, first token after 237 ms (median), 91.3 tokens/s (median), 1055 MiB of graphics memory.
 
-## Scorecard
+## Still to measure
 
-| Area | Metric | Baseline | Target |
-| :--- | :--- | :--- | :--- |
-| Speed | First token, median | 237 ms | 300 ms or less |
-| Speed | End of speech to first sound, median | Unmeasured; includes a fixed 700 ms pause | 2.5 s or less |
-| Accuracy | Word error rate, English | Unmeasured | 10% or less |
-| Accuracy | Word error rate, Hindi and Hinglish | Unmeasured | 20% or less |
-| Accuracy | Routing on a fixed list of 50 phrases | Unmeasured; known failures in R11 | 98% or more |
-| Reliability | Recovers from a forced transcription error | No | Yes |
-| Reliability | One-hour session without a restart | Unmeasured | 10 of 10 |
-| Resources | Peak total GPU memory, all models loaded | Unmeasured | 3.5 GB or less |
-| Resources | Model files on disk | 6.3 GB | about 4.2 GB |
-| Privacy | Personal files in a build | 12 files under `data/` | 0 |
-| Privacy | Spoken replies sent online | All | 0 in offline mode |
-| Quality | README commands that work | 3 of 7 | 7 of 7 |
-| Quality | Critical defects open | 5 | 0 |
-| Quality | Automated tests | 0 | One per fixed defect |
-| Install | Clean install works on a second PC | Not tried; expected to fail (R6) | Yes |
-
-Notes:
-
-- The disk target removes the second Qwen copy (1.07 GB) and the unused
-  IndicConformer files (1.13 GB).
-- The 12 bundled files include the README copy and vector index files.
-- The three README commands counted as working are search, system status and battery.
-
-## How to measure
-
-- **First token and speed:** start `llama-server` with the settings above, send
-  the same five prompts with `stream: true`, and record the median. Close other
-  GPU programs first.
-- **End-to-end delay:** log the time when speech ends and when the first audio
-  chunk is written. Use 20 turns; report the median and the slowest.
-- **Word error rate:** record 30 sentences per language with known text, then
-  `(wrong + missing + extra words) / words in the known text`. Reuse the same
-  recordings before and after R2 to show its effect.
-- **GPU memory:** run `nvidia-smi --query-gpu=memory.used --format=csv -l 1`
-  during a 10-turn conversation and take the highest value.
-- **Build privacy:** list the build with `pyi-archive_viewer dist/Markus.exe`
-  and look for `data`, `.env` and profile files.
-
-## Results log
-
-Add one row per change. Compare only runs on the same hardware.
-
-| Date | Commit | Change | Metric | Before | After |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| 2026-12-24 | `d31995c` | First baseline | See above | - | - |
+| Metric | Target | How |
+| :--- | :--- | :--- |
+| End of speech to first sound | 2.5 s or less | 20 turns with a real microphone; report the median and the slowest |
+| Word error rate | English 10%, Hindi and Hinglish 20% or less | 30 recorded sentences per language with known text |
+| Peak graphics memory | 3.5 GB or less | `nvidia-smi --query-gpu=memory.used --format=csv -l 1` during 10 turns |
+| One hour without a restart | 10 of 10 | Real use |
+| Installation on a second computer | Works | Copy `dist\Markus`, start, answer one question |

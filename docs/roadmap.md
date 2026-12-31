@@ -1,47 +1,28 @@
-# Roadmap and scope
+# Roadmap
 
-Order matters: each phase makes the next one safe to build. Finish a phase when
-its exit check passes. IDs refer to [risks.md](risks.md).
+The first three phases (reliable, safe to share, does what it promises) are done; see "Closed" in [risks.md](risks.md).
 
-## Phase 1: Make it reliable
+## Next, in this order
 
-Work: R1, R2, R3, R4, R8, with a small test for R2, R3 and R4 (R15).
+1. **Use it for a week** with a real microphone, and fill "Still to measure" in [metrics.md](metrics.md).
+2. **Read the screen better** (R17): try the active window first; it is the smallest change.
+3. **Search that works** (R18): choose a service with an official key.
+4. **Try the package on a second computer**, then publish it as a release.
 
-**Exit check:** Markus starts on a clean environment, survives a forced
-transcription error, and shows a message when a model or microphone is missing.
-
-## Phase 2: Make it safe to share
-
-Work: R5, R6, R7, R9, F6, F7.
-
-**Exit check:** on a second PC with no project files, a new build starts,
-answers one question and speaks. The build contains no personal data, and the
-README's privacy statement matches what is sent online.
-
-## Phase 3: Make it do what it promises
-
-Work: R10, R11, R12, R13, R14, then R16.
-
-**Exit check:** every command in the README passes a test, and only one pipeline
-remains.
-
-## Phase 4: Grow
-
-Candidates, not commitments. Choose using the [metrics](metrics.md).
+## Ideas, not promises
 
 | Idea | Value | Needs first |
 | :--- | :--- | :--- |
-| Local neural voice | Real offline use | VRAM and latency measurements |
-| Interrupt Markus while it speaks | More natural talk | Echo handling; the mic is muted during speech today |
-| Typed input | Works in quiet or noisy places | R8 |
-| View, search and delete memories | Privacy and trust | R10, F4 |
-| Wake word | Hands-free use | False-activation target |
-| Open apps, timers, reminders | Useful daily actions | F5 and a confirmation step |
-| Name taken from the profile everywhere | Usable by others | The prompts still say "Sarthak" |
+| Local neural voice | Natural speech without Microsoft | Memory and speed measurements |
+| Interrupt Markus by speaking | More natural talk | Removing its own voice from the microphone |
+| Wake word | Hands-free start | A target for false alarms |
+| Timers and reminders | Daily use | Notifications while the window is closed |
+| Smaller package | 2 GB less | CUDA as a download, only for NVIDIA cards |
 
-## Out of scope for now
+## Out of scope
 
-- Multiple users, accounts or a hosted service.
-- Linux and macOS: launch scripts exist, but the brain needs a Windows `.exe`.
-- Larger language models: 4 GB is shared by Whisper, Qwen and the desktop.
-- Training or fine-tuning models.
+- Several users, accounts or a hosted service.
+- Linux and macOS.
+- Loading any Live2D avatar: the licence does not allow it.
+- Running commands or controlling the mouse and keyboard.
+- Training models.
