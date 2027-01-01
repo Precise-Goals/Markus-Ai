@@ -1,80 +1,37 @@
-# ==============================================================================
-# PROJECT MARKUS: PRODUCTION DEPENDENCIES (JARVIS AI ARCHITECTURE)
-# ==============================================================================
-# Hardware Baseline: NVIDIA GeForce GTX 1650 / 1650 Ti (4GB VRAM) & CPU Fallback
-# Platform Baseline: Windows 10 / 11 (64-bit), Python 3.10+
-# ==============================================================================
+# Python 3.12, Windows 10 or 11 (64-bit).
+# Install with: pip install -r requirements.txt
 
-# ------------------------------------------------------------------------------
-# 1. Modern Desktop GUI Framework (Apple/JARVIS Minimalist Interface)
-# ------------------------------------------------------------------------------
+# Window
 PyQt6==6.11.0
 PyQt6-Qt6==6.11.2
 PyQt6_sip==13.12.0
+pillow==12.3.0
 
-# ------------------------------------------------------------------------------
-# 2. Speech-to-Text (STT), Silero VAD & Audio Stream I/O
-# ------------------------------------------------------------------------------
+# Talking avatar (MIT wrapper around the Live2D Cubism SDK)
+live2d-py==1.1.1
+
+# Hearing
 faster-whisper==1.2.1
 ctranslate2==4.8.2
-sherpa-onnx==1.13.7
-sherpa-onnx-core==1.13.7
 sounddevice==0.5.6
-av==18.1.0
-numpy==2.5.2
-scipy==1.18.1
 pynput==1.8.2
+numpy==2.5.2
 
-# ------------------------------------------------------------------------------
-# 3. Neural Text-to-Speech (TTS) & Audio Synthesis
-# ------------------------------------------------------------------------------
-edge-tts==7.2.8
-pyttsx3==2.99
-comtypes==1.4.16
-
-# ------------------------------------------------------------------------------
-# 4. Deep Learning Runtimes, Embeddings & RAG Vector Vault
-# ------------------------------------------------------------------------------
-torch==2.14.0
-onnxruntime==1.29.0
-chromadb==1.5.9
-sentence-transformers==6.0.1
-transformers==5.16.1
-tokenizers==0.23.2
-huggingface-hub==1.30.0
-
-# ------------------------------------------------------------------------------
-# 5. NVIDIA CUDA & cuDNN Acceleration (Windows GPU Runtime for STT/CTranslate2)
-# ------------------------------------------------------------------------------
+# Speech recognition on an NVIDIA card (the CPU is used without one)
 nvidia-cublas-cu12==12.9.2.10
 nvidia-cuda-nvrtc-cu12==12.9.86
 nvidia-cudnn-cu12==9.25.1.1
 
-# ------------------------------------------------------------------------------
-# 6. High-Performance Networking, Async I/O & HTTP Client
-# ------------------------------------------------------------------------------
-httpx==0.28.1
-aiohttp==3.14.3
-websockets==17.1
-requests==2.34.2
-urllib3==2.7.0
+# Speaking
+edge-tts==7.4.2
+pyttsx3==2.99
+av==18.1.0
 
-# ------------------------------------------------------------------------------
-# 7. System Diagnostics, Hardware Monitoring & Environment
-# ------------------------------------------------------------------------------
+# Memory, model server client, system information
+chromadb==1.5.9
+httpx==0.28.1
 psutil==7.2.2
 python-dotenv==1.2.3
-pydantic==2.13.5
-pydantic-settings==2.15.0
 
-# ------------------------------------------------------------------------------
-# 8. Visual Assets & Image Processing
-# ------------------------------------------------------------------------------
-pillow==12.3.0
-
-# ------------------------------------------------------------------------------
-# 9. Standalone Windows Executable Compilation (PyInstaller)
-# ------------------------------------------------------------------------------
+# Building Markus.exe
 pyinstaller==6.22.2
-pyinstaller-hooks-contrib==2026.7
-pefile==2024.8.26

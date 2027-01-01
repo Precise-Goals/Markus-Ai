@@ -84,29 +84,28 @@ Markus uses a single persistent `sounddevice.OutputStream` managed by a dedicate
 
 ---
 
-## 3. Cognitive Intent Routing & Local Tool Execution
+## 3. Choosing and Running a Tool
 
-### 3.1 Deterministic vs Stochastic Routing
-Asking a large language model whether to execute a tool introduces:
-1. Significant latency (waiting for LLM token generation).
-2. Hallucination risk (executing tools when not asked, or misinterpreting syntax).
-3. VRAM and compute waste for trivial queries (e.g. checking battery status).
+### 3.1 Why the Model Chooses
+Fixed keywords cannot tell *"what is my battery level"* from *"why do batteries lose capacity"*, and they
+miss *"mera RAM kitna use ho raha hai"*. The language model can, at the price of one short extra request.
 
-### 3.2 The Pre-LLM Cognitive Interceptor
-Markus uses a **Two-Tier Cognitive Router** (`features/router.py`):
-- **Tier 1 (Deterministic Regex Gater):** Scans the raw user transcript before it ever touches the LLM. If regex patterns match native metrics (CPU, RAM, Battery, Disk space, VRAM), the command is executed instantly via Python `psutil` in $<2\text{ ms}$, wrapped into a clean spoken sentence, and returned immediately.
-- **Tier 2 (Cognitive Reasoning):** All conversational, multi-step, or analytical queries are enriched with RAG context and routed to the Brain LLM.
+### 3.2 Keeping the Choice Safe
+- **The choice is always valid.** A grammar lets the model write only one line, such as `open_app: notepad`
+  (`Core/tools.py`).
+- **The model names, the program acts.** `run()` looks the name up in the list of installed apps. A path, a
+  command or a link is never executed, wherever it came from.
+- **One tool per request.** The answer is written without tools, so text on a web page or on the screen
+  cannot start anything.
 
 ```mermaid
 graph TD
-    Input[User Transcript] --> Router{Cognitive Router}
-    Router -->|Matches System Patterns| NativeTool[psutil / Local Script]
-    Router -->|Matches Web Search| WebTool[Web Search Engine]
-    Router -->|Conversational / Analytical| RAG[Retrieve Dual-Bank Context]
-    NativeTool --> SpokenResult[Instant TTS Output]
-    WebTool --> Summarizer[LLM Synthesis & Voice]
-    RAG --> LLM[Qwen-2.5-1.5B Inference]
-    LLM --> StreamTTS[Sentence Streaming Voice]
+    Input[What the user said] --> Choice{The model picks a tool}
+    Choice -->|open_app, system_status| Spoken[Spoken as it is]
+    Choice -->|web_search| Answer[The model answers]
+    Choice -->|look_at_screen| Answer
+    Choice -->|chat| Memory[Look up memories] --> Answer
+    Answer --> Voice[Sentence Streaming Voice]
 ```
 
 ---

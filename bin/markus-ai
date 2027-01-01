@@ -1,49 +1,14 @@
 #!/usr/bin/env bash
-# ==============================================================================
-# PROJECT MARKUS: GLOBAL CLI LAUNCHER (BASH / WSL / GIT BASH)
-# ==============================================================================
+# Starts Markus from any folder in Git Bash. Files you name are looked up in the folder you are in.
 
-SOURCE="${BASH_SOURCE[0]}"
-while [ -h "$SOURCE" ]; do
-  DIR="$( cd -P "$( dirname "$SOURCE" )" >/dev/null 2>&1 && pwd )"
-  SOURCE="$(readlink "$SOURCE")"
-  [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
-done
-BIN_DIR="$( cd -P "$( dirname "$SOURCE" )" >/dev/null 2>&1 && pwd )"
-CANDIDATE_DIR="$( cd -P "$BIN_DIR/.." >/dev/null 2>&1 && pwd )"
-
-# 1. Resolve project directory
-PROJECT_DIR=""
-if [ -f "$CANDIDATE_DIR/app.py" ]; then
-    PROJECT_DIR="$CANDIDATE_DIR"
-elif [ -n "$MARKUS_HOME" ] && [ -f "$MARKUS_HOME/app.py" ]; then
-    PROJECT_DIR="$MARKUS_HOME"
-elif [ -f "$HOME/.markus_home" ]; then
-    STORED="$(cat "$HOME/.markus_home" | tr -d '\r\n')"
-    if [ -f "$STORED/app.py" ]; then
-        PROJECT_DIR="$STORED"
-    fi
-fi
-
-if [ -z "$PROJECT_DIR" ]; then
-    echo "[ERROR] Could not locate Project Markus installation directory. Run ./install.sh"
+MARKUS="$(cd -P "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+[ -f "$MARKUS/cli.py" ] || MARKUS="$MARKUS_HOME"
+if [ ! -f "$MARKUS/cli.py" ]; then
+    echo "Markus was not found. Run install.bat in the Markus folder first." >&2
     exit 1
 fi
 
-# 2. Detect Python interpreter (.venv > venv > python3 > python)
-if [ -f "$PROJECT_DIR/.venv/Scripts/python.exe" ]; then
-    PYTHON_EXE="$PROJECT_DIR/.venv/Scripts/python.exe"
-elif [ -f "$PROJECT_DIR/.venv/bin/python" ]; then
-    PYTHON_EXE="$PROJECT_DIR/.venv/bin/python"
-elif [ -f "$PROJECT_DIR/venv/Scripts/python.exe" ]; then
-    PYTHON_EXE="$PROJECT_DIR/venv/Scripts/python.exe"
-elif [ -f "$PROJECT_DIR/venv/bin/python" ]; then
-    PYTHON_EXE="$PROJECT_DIR/venv/bin/python"
-elif command -v python3 &>/dev/null; then
-    PYTHON_EXE="python3"
-else
-    PYTHON_EXE="python"
-fi
-
-cd "$PROJECT_DIR" || exit 1
-exec "$PYTHON_EXE" "$PROJECT_DIR/app.py" "$@"
+for PYTHON in "$MARKUS/.venv/Scripts/python.exe" "$MARKUS/venv/Scripts/python.exe" python; do
+    [ -f "$PYTHON" ] && break
+done
+exec "$PYTHON" "$MARKUS/cli.py" "$@"

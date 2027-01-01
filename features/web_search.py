@@ -1,15 +1,15 @@
-"""
-Web Search Feature for Markus
-=============================
-Triggers ONLY when a user query explicitly begins with 'search ...' or 'markus search ...'
-Fetches real-time search snippets and summarizes them cleanly.
-"""
+"""Reads short text snippets from a web search."""
 
 import html
+import http.client
 import re
 import urllib.parse
 import urllib.request
-from typing import List, Optional
+from typing import List
+
+
+class SearchError(Exception):
+    """The search gave nothing to answer from. The message can be read aloud."""
 
 
 def perform_web_search(query: str, max_results: int = 4) -> List[str]:
@@ -19,7 +19,7 @@ def perform_web_search(query: str, max_results: int = 4) -> List[str]:
     """
     clean_query = query.strip()
     if not clean_query:
-        return []
+        raise SearchError("Please say what to search for.")
 
     encoded = urllib.parse.quote_plus(clean_query)
     url = f"https://html.duckduckgo.com/html/?q={encoded}"
@@ -56,21 +56,10 @@ def perform_web_search(query: str, max_results: int = 4) -> List[str]:
             if text and len(text) > 20:
                 cleaned_snippets.append(text)
 
-        return cleaned_snippets
-    except Exception as e:
-        return [f"Unable to retrieve live search results due to network timeout ({e})."]
-
-
-def extract_search_query(text: str) -> Optional[str]:
-    """
-    Detects if query starts with 'search' or 'markus search' / 'markus, search'.
-    Returns the stripped search target if matched, else None.
-    """
-    pattern = re.compile(
-        r"^(?:hey\s+markus[,\s]+|markus[,\s]+)?(?:please\s+)?search(?:\s+for|\s+online|\s+the\s+web\s+for)?\s+(.+)$",
-        re.IGNORECASE,
-    )
-    m = pattern.match(text.strip())
-    if m:
-        return m.group(1).strip()
-    return None
+    except (OSError, http.client.HTTPException):
+        raise SearchError("I couldn't reach the web search. Please check the internet connection.")
+    if not cleaned_snippets and "bots use DuckDuckGo" in html_content:
+        raise SearchError("The search website refuses automatic searches right now. Please try again later.")
+    if not cleaned_snippets:
+        raise SearchError(f"I found no clear results for {clean_query}.")
+    return cleaned_snippets

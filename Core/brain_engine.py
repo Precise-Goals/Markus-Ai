@@ -1,165 +1,187 @@
-"""
-Module 4: The Brain Engine (LLM Inference)
-==========================================
-Low-latency GGUF inference tuned for NVIDIA GTX 1650 Ti (4GB VRAM ceiling).
-Allocation: Max 1.3 GB VRAM with n_ctx=2048 and full GPU offloading.
-Features:
-  - Runtime Token Stream Cleaner: regex-strips markdown formatting on-the-fly
-  - Real-time sentence segmenter forwarding clean speech fragments to TTS
-"""
+"""Talks to the local language model."""
 
+import base64
 import json
-import os
 import re
-import subprocess
-import time
-from typing import AsyncGenerator, Generator, List, Optional
+from typing import Generator
+
 import httpx
 
-from config import PROJECT_ROOT, MODELS_DIR
-QWEN_MODEL_PATH = os.path.join(
-    MODELS_DIR, "qwen2.5-1.5b-instruct", "qwen2.5-1.5b-instruct-q4_k_m.gguf"
-)
-LLAMA_SERVER_EXE = os.path.join(MODELS_DIR, "llama-cpp", "llama-server.exe")
+import settings
+from Core import llama_server
+from Core.llama_server import EngineError
+from Core.tools import CHOICE, choice_messages, read_choice
+from features.persona import MOOD_RULE, MOODS, language_note, system_prompt
 
-DEFAULT_SYSTEM_PROMPT = (
-    "You are Markus, an elite, highly intelligent AI assistant and right-hand partner, "
-    "developed by and dedicated to your creator and ally, Sarthak. "
-    "Your relationship with Sarthak is akin to what JARVIS is to Tony Stark, or Alfred to Bruce Wayne—a trusted confidant, "
-    "a sharp right-hand partner, and a loyal brother-in-arms who always has his back.\n\n"
-    "Guidelines:\n"
-    "1. Camaraderie & Loyalty: Speak with natural warmth, quiet confidence, mutual respect, and camaraderie.\n"
-    "2. Smart Listener & Speaker: Cut the fluff. No disclaimers, no unsolicited trivia. Be direct, punchy, and conversational (1 to 3 sentences).\n"
-    "3. Multilingual Fluency: Default language is English. If Sarthak shifts to Hindi or Hinglish, reply naturally in that language.\n"
-    "4. Voice Output: Your output is spoken directly through speakers. Never use markdown asterisks, bold syntax, bullet points, or code blocks.\n"
-    "5. Memory: Naturally weave in Sarthak's past preferences and remembered facts."
+
+SPOKEN = (
+    'root ::= "[" (' + " | ".join(f'"{mood}"' for mood in MOODS) + ') "] " [^\\[\\]<>*#`_]+'
 )
 
-# Regex to strip markdown markers (asterisks, hashtags, backticks, brackets)
-MARKDOWN_CLEANER_REGEX = re.compile(r"[\*#_`~>\[\]\(\)]")
+
+ANSWER = 384  # tokens an answer can have
+PICTURE = 700  # tokens a picture can need
+
+
+class NoAnswer(EngineError):
+    pass
+
+
+def _tokens(text: str) -> float:
+    # shortcut: a careful guess (Hindi needs up to one token for each character); ask the engine's
+    # /tokenize if people meet its "exceeds the available context size".
+    return sum(0.3 if c.isascii() else 1 for c in text)
+
+
+def _cut(text: str, tokens: float) -> str:
+    """The start of the text that fits."""
+    for end, character in enumerate(text):
+        tokens -= _tokens(character)
+        if tokens < 0:
+            return text[:end]
+    return text
 
 
 class MarkusBrain:
-    """
-    LLM Engine running Qwen-2.5-1.5B-Instruct (GGUF).
-    Hardware Profile: ~1.1 GB VRAM, n_ctx=2048, ~70+ tokens/sec.
-    """
+    """Turns what the user said into an answer, word by word."""
 
-    def __init__(
-        self,
-        model_path: str = QWEN_MODEL_PATH,
-        port: int = 8080,
-        n_ctx: int = 2048,
-        n_gpu_layers: int = 99,
-        system_prompt: str = DEFAULT_SYSTEM_PROMPT,
-    ):
-        self.model_path = model_path
-        self.port = port
-        self.n_ctx = n_ctx
-        self.n_gpu_layers = n_gpu_layers
-        self.system_prompt = system_prompt
-        self.base_url = f"http://127.0.0.1:{self.port}"
+    def __init__(self):
+        self._client = httpx.Client(timeout=httpx.Timeout(180, connect=5))
+        self.turns = []  # what was said and answered, oldest first
+        self._closed = False
 
-        self._server_process: Optional[subprocess.Popen] = None
-        self._client = httpx.Client(base_url=self.base_url, timeout=30.0)
-
-        self._ensure_server_running()
-
-    def _ensure_server_running(self):
-        """Spawns background llama-server if not already active."""
-        if not self._is_server_healthy():
-            self._start_server()
-
-    def _is_server_healthy(self) -> bool:
+    def answer(self, text: str, context: str = "", on_mood=lambda mood: None,
+               picture: bytes = b"") -> Generator[str, None, None]:
+        """Stream the answer. `context` is background the model may use, `picture` a JPEG to look at."""
+        options = {"id_slot": 0}
+        if picture:
+            options = {"model": llama_server.pick("vision")}
+            if options["model"] == llama_server.pick("chat"):
+                options["id_slot"] = 1  # the picture would push the conversation out of place 0
+        pieces = self._stream(self._messages(text, context, picture), grammar=SPOKEN, **options)
+        said = []
         try:
-            r = self._client.get("/health", timeout=1.0)
-            return r.status_code == 200
-        except Exception:
-            return False
+            for piece in self._without_mood(pieces, on_mood):
+                said.append(piece)
+                yield piece
+        finally:  # also when the user interrupts, so that "go on" makes sense
+            if said:
+                self.note(text, "".join(said))
+        if not said:
+            raise NoAnswer("The AI model gave no answer. Please try again.")
 
-    def _start_server(self):
-        """Starts llama-server process bound to GPU with strict memory budget."""
-        if not os.path.exists(LLAMA_SERVER_EXE) or not os.path.exists(self.model_path):
-            return
+    def choose_tool(self, text: str) -> tuple:
+        """Which tool this sentence asks for, and with what: ("open_app", "notepad")."""
+        return read_choice("".join(self._stream(
+            choice_messages(text), grammar=CHOICE, temperature=0, max_tokens=60, id_slot=1,
+        )))
 
-        cmd = [
-            LLAMA_SERVER_EXE,
-            "-m", self.model_path,
-            "-c", str(self.n_ctx),
-            "-ngl", str(self.n_gpu_layers),
-            "--port", str(self.port),
-            "--host", "127.0.0.1",
-        ]
+    def _messages(self, text: str, context: str, picture: bytes) -> list:
+        """The rules, the last turns, and the question with its background, as far as they fit."""
+        s = settings.load()
+        room = s["context"] - ANSWER - 100  # some for the marks between the messages
+        if picture:
+            room -= PICTURE
+        while _tokens(system_prompt(s)) > room / 2 and s["facts"]:
+            s["facts"] = s["facts"][1:]  # the oldest first
+        rules = f"{system_prompt(s)}\n{MOOD_RULE}"
+        room -= _tokens(rules)
+        text = _cut(text, room)
+        # The background goes here and not into the rules: it can hold text by strangers,
+        # and the turns before it stay in the model's memory.
+        question = f"{text}\n{language_note(text)}"
+        context = _cut(context, room - _tokens(question))
+        question = f"{context}\n{question}".strip()
+        turns = self._recent(room - _tokens(question))
+        if picture:
+            address = "data:image/jpeg;base64," + base64.b64encode(picture).decode()
+            question = [{"type": "image_url", "image_url": {"url": address}}, {"type": "text", "text": question}]
+        return [{"role": "system", "content": rules}, *turns, {"role": "user", "content": question}]
 
-        kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-        if os.name == "nt":
-            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    def _recent(self, room: float) -> list:
+        """The newest turns that fit."""
+        kept = []
+        for turn in reversed(self.turns):
+            room -= sum(_tokens(message["content"]) for message in turn)
+            if room < 0:
+                break
+            kept = [*turn, *kept]
+        return kept
 
-        self._server_process = subprocess.Popen(cmd, **kwargs)
+    def note(self, text: str, answer: str):
+        """Keep a finished exchange for the questions that follow."""
+        self.turns = [*self.turns[-5:],
+                      ({"role": "user", "content": text}, {"role": "assistant", "content": answer})]
 
-        # Wait for readiness
-        start = time.time()
-        while time.time() - start < 15.0:
-            if self._is_server_healthy():
+    @staticmethod
+    def _without_mood(pieces, on_mood) -> Generator[str, None, None]:
+        start = ""
+        for piece in pieces:
+            start += piece
+            if not re.fullmatch(r"\s*(\[\w*(\]\s*)?)?", start):  # the mood is complete, or there is none
+                break
+        tag = re.match(r"\s*\[([a-z]+)\]\s*", start)
+        if tag:
+            start = start[tag.end():]
+            if tag[1] in MOODS:
+                on_mood(tag[1])
+        if start:
+            yield start
+        yield from pieces
+
+    def _stream(self, messages: list, **options) -> Generator[str, None, None]:
+        """Ask the model. If the engine is gone, start it again and ask once more."""
+        for last_try in (False, True):
+            started = False
+            try:
+                for piece in self._ask(messages, options):
+                    started = True
+                    yield piece
                 return
-            time.sleep(0.25)
+            except httpx.ReadTimeout:
+                raise EngineError("The AI model took too long to answer. Please try again.") from None
+            except (httpx.TransportError, RuntimeError):  # RuntimeError: close() came first
+                if started or last_try or self._closed:  # never say the same words twice
+                    raise EngineError("The AI engine stopped in the middle. Please try again.") from None
+            except NoAnswer:  # the model's own process can end while the engine stays
+                if last_try:
+                    raise
 
-    def stream_cleaned_tokens(
-        self,
-        query: str,
-        memory_context: str = "",
-        temperature: float = 0.7,
-        max_tokens: int = 384,
-    ) -> Generator[str, None, None]:
-        """
-        Token Stream Wrapper:
-          1. Evaluates text tokens on the fly from the GGUF model.
-          2. Regex-cleans unwanted formatting markers (asterisks, hashes, backticks).
-          3. Yields clean readable tokens ready for immediate sentence synthesis.
-        """
-        self._ensure_server_running()
-
-        sys_msg = self.system_prompt
-        if memory_context:
-            sys_msg += "\n" + memory_context
-
-        payload = {
-            "model": "qwen2.5-1.5b-instruct",
-            "messages": [
-                {"role": "system", "content": sys_msg},
-                {"role": "user", "content": query},
-            ],
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "stream": True,
-        }
-
-        try:
-            with self._client.stream("POST", "/v1/chat/completions", json=payload) as response:
-                for line in response.iter_lines():
-                    if line.startswith("data: "):
-                        data_str = line[6:].strip()
-                        if data_str == "[DONE]":
-                            break
-                        try:
-                            chunk = json.loads(data_str)
-                            delta = chunk["choices"][0]["delta"].get("content", "")
-                            if delta:
-                                # Clean formatting characters on-the-fly
-                                clean_token = MARKDOWN_CLEANER_REGEX.sub("", delta)
-                                if clean_token:
-                                    yield clean_token
-                        except Exception:
-                            continue
-        except Exception:
-            pass
+    def _ask(self, messages: list, options: dict) -> Generator[str, None, None]:
+        engine = llama_server.connect()
+        if self._closed:
+            llama_server.stop()
+            raise EngineError("The assistant is closing.")
+        body = {"model": llama_server.pick("chat"), "messages": messages, "stream": True,
+                "temperature": 0.7, "max_tokens": ANSWER,
+                "chat_template_kwargs": {"enable_thinking": False},  # else some models think in silence first
+                **options}
+        with self._client.stream("POST", f"{engine.url}/v1/chat/completions",
+                                 headers=engine.headers(), json=body) as reply:
+            if reply.status_code != 200:
+                raise EngineError(f"The AI model reported a problem: {_reason(reply.read())}")
+            empty = True
+            for line in reply.iter_lines():
+                if line.startswith("data: ") and line != "data: [DONE]":
+                    chunk = json.loads(line[6:])
+                    if "error" in chunk:
+                        raise EngineError(f"The AI model reported a problem: {_reason(line[6:])}")
+                    piece = chunk["choices"][0]["delta"].get("content")
+                    if piece:
+                        empty = False
+                        yield piece
+            if empty:
+                raise NoAnswer("The AI model gave no answer. Please try again.")
 
     def close(self):
-        """Terminate server and release GPU memory."""
-        try:
-            self._client.close()
-        except Exception:
-            pass
-        if self._server_process and self._server_process.poll() is None:
-            self._server_process.terminate()
-            self._server_process = None
+        """Free the memory used by the model."""
+        self._closed = True
+        self._client.close()
+        llama_server.stop()
+
+
+def _reason(body) -> str:
+    try:
+        return json.loads(body)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return "unknown error"

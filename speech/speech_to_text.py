@@ -20,6 +20,7 @@ import collections
 import logging
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -31,15 +32,16 @@ warnings.filterwarnings("ignore")
 logging.getLogger("faster_whisper").setLevel(logging.ERROR)
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 
+import settings
 from config import (
-    DEEP_LISTEN_PAUSE_SEC,
     MIC_RMS_THRESHOLD,
     PRE_ROLL_CHUNKS,
     TURN_PAUSE_SEC,
     VAD_SPEECH_CONT,
     VAD_SPEECH_START,
 )
-from sysutils import tracker
+from speech.voice_layer import loudness
+from sysutils import safe_print
 
 # ---------------------------------------------------------
 # Dynamic CUDA DLL Setup for Windows
@@ -61,7 +63,8 @@ def setup_cuda_dlls():
 
 setup_cuda_dlls()
 
-from config import PROJECT_ROOT, MODELS_DIR
+from config import MODELS_DIR
+from Core.downloads import speech_model
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.environ["HF_HOME"] = MODELS_DIR
 
@@ -91,43 +94,16 @@ MODEL_SIZE = "large-v3-turbo"
 SAMPLE_RATE = 16000
 CHUNK_SIZE = 512                 # 32 ms chunk at 16 kHz for Silero VAD
 
-# ==============================================================================
-# MIC THRESHOLD & SOUND CLEARANCE TUNING
-# Adjust these values to calibrate how Markus hears you:
-# ==============================================================================
-# 1. RMS_ENERGY_THRESHOLD: Noise Gate
-#    - Discards background hiss, fan hum, AC noise, and room reverb.
-#    - Quiet room / whisper: 0.005 | Normal room: 0.008 | Noisy fan/PC: 0.012 - 0.018
-RMS_ENERGY_THRESHOLD = float(os.getenv("MIC_RMS_THRESHOLD", "0.008"))
+# Microphone sensitivity and pause length live in config.py.
+BLANK_PAUSE_SEC = 3.0            # Silence counted as one idle cycle
+MAX_BLANK_PAUSES = 3             # Idle cycles before sleeping
+LOST_AFTER_SEC = 2.0             # A working microphone sends about 30 blocks a second
+MIN_SPEECH_DURATION_SEC = 0.30   # Ignores clicks and other short noises
+MIC_FULL_VOLUME = 0.1            # RMS of a loud voice near a laptop, shown as level 1
 
-# 2. SPEECH_START_THRESHOLD: Silero VAD Neural Human Voice Onset Confidence (0.0 to 1.0)
-#    - Neural classifier that detects human vocal cords and filters non-human sounds
-#      (keyboard clatter, clicks, door knocks, throat clearing, dog barks).
-#    - High clearance (strictly human voice only): 0.55 - 0.65 | Default: 0.55
-SPEECH_START_THRESHOLD = float(os.getenv("VAD_SPEECH_START", "0.55"))
-
-# 3. SPEECH_CONT_THRESHOLD: Voice Continuity Hysteresis Confidence (0.0 to 1.0)
-#    - Keeps recording active through soft trailing syllables or quiet mid-sentence words.
-#    - Range: 0.35 - 0.45 | Default: 0.38
-SPEECH_CONT_THRESHOLD = float(os.getenv("VAD_SPEECH_CONT", "0.38"))
-
-# 4. Conversational Turn Timers
-#    - POST_SPEECH_PAUSE_SEC: Silence duration before concluding your turn (default 750ms).
-#    - BLANK_PAUSE_SEC: Duration of continuous silence counted as 1 idle cycle.
-#    - MAX_BLANK_PAUSES: Idle cycles before entering low-power sleep (default 3).
-POST_SPEECH_PAUSE_SEC = float(os.getenv("TURN_PAUSE_SEC", "0.75"))
-BLANK_PAUSE_SEC = 3.0
-MAX_BLANK_PAUSES = 3
-PRE_ROLL_CHUNKS = 10             # ~320 ms pre-speech buffer to catch the very first syllable
-MIN_SPEECH_DURATION_SEC = 0.30   # Minimum duration to filter short impulse clicks
-
-# Initial prompt to anchor Whisper towards English, Hindi, and Hinglish without foreign hallucination
-LANGUAGE_PROMPT = (
-    "The conversation is in English and Hindi (Hinglish). "
-    "Examples: Hello Markus, how are you? "
-    "Aap kaise ho? What is the weather today? "
-    "Dhanyawad, thank you very much."
-)
+# Shows Whisper both alphabets. With Hindi in Latin letters here, it translated Hindi into English.
+EXAMPLE = "Hello {0}, open Notepad. नमस्ते, आप कैसे हैं? मौसम कैसा है? Battery कितनी है? अलविदा। Bye, {0}."
+DOUBTFUL = -0.7  # confidence of a single word: noise measured below -0.78, clear speech above -0.40
 
 
 class ConversationalSTT:
@@ -146,6 +122,8 @@ class ConversationalSTT:
         on_listening=None,
         on_heard=None,
         on_sleep=None,
+        on_problem=safe_print,
+        on_level=lambda level: None,  # 0..1 while the microphone listens
         model_size=MODEL_SIZE,
         device="cuda",
         compute_type="int8_float16",
@@ -153,6 +131,9 @@ class ConversationalSTT:
         self.on_listening = on_listening or (lambda: print("Listening...", flush=True))
         self.on_heard = on_heard or (lambda text: print(f"Heard text: {text}", flush=True))
         self.on_sleep = on_sleep or (lambda: print("[Sleeping... Press any key to listen]", flush=True))
+        self.on_problem = on_problem  # one sentence for the user
+        self.on_level = on_level
+        self._level = 0.0
         self.model_size = model_size
         self.device = device
         self.compute_type = compute_type
@@ -165,7 +146,6 @@ class ConversationalSTT:
         self.state_lock = threading.Lock()
         self.running = False
         self.muted = False
-        self.deep_listening = False
 
         self.audio_queue = queue.Queue()
         self.transcribe_queue = queue.Queue()
@@ -179,10 +159,13 @@ class ConversationalSTT:
 
         self.kb_listener = None
         self._input_stream = None
+        self._last_block = 0.0
 
     def _init_whisper(self):
         """Initialize Whisper on GPU using int8_float16 or fallback to CPU."""
         hf_token = os.getenv("HF_TOKEN")
+        # With a name instead of a folder, the library downloads the model without telling anyone.
+        self.model_size = str(speech_model() or self.model_size)
         try:
             import ctranslate2
             if ctranslate2.get_cuda_device_count() > 0:
@@ -239,15 +222,7 @@ class ConversationalSTT:
             self.blank_pause_count = 0
             self.muted = False
             self.state = self.STATE_LISTENING
-            tracker.step_pipeline_finished()
             self.on_listening()
-
-    def set_deep_listening(self, enabled: bool):
-        """Enable or disable deep listening / long dictation mode."""
-        with self.state_lock:
-            self.deep_listening = enabled
-            self.idle_silence_time = 0.0
-            self.blank_pause_count = 0
 
     def on_keyboard_interaction(self):
         """Called whenever the user presses any key."""
@@ -274,8 +249,45 @@ class ConversationalSTT:
 
     def _audio_callback(self, indata, frames, time_info, status):
         """Receives raw microphone blocks."""
+        self._last_block = time.monotonic()
         if self.running and not self.muted:
             self.audio_queue.put(indata.copy())
+
+    def _keep_running(self, work):
+        """One failure must not leave the assistant deaf until the next start."""
+        last = ""
+        while self.running:
+            try:
+                work()
+            except Exception as e:
+                if str(e) != last:  # a broken part would fail 30 times a second
+                    last = str(e)
+                    self.on_problem(f"Listening had a problem and goes on: {e}")
+                time.sleep(0.2)
+
+    def _transcribe(self, audio: np.ndarray, language="en", multilingual=True) -> str:
+        """multilingual still finds the language, but while it transcribes. Without a
+        language, Whisper reads the audio twice, and the user waits twice as long."""
+        segments, _ = self.model.transcribe(
+            audio,
+            language=language,
+            multilingual=multilingual,
+            beam_size=1,
+            best_of=1,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            initial_prompt=EXAMPLE.format(settings.load()["ai_name"]),
+            without_timestamps=True,
+            vad_filter=False,
+            compression_ratio_threshold=2.4,
+            no_speech_threshold=0.6,
+            log_prob_threshold=-1.0,
+            repetition_penalty=1.15,
+        )
+        return " ".join(
+            segment.text.strip() for segment in segments
+            if " " in segment.text.strip() or segment.avg_logprob > DOUBTFUL
+        ).strip()
 
     def _transcription_worker(self):
         """Dedicated background transcription thread."""
@@ -291,24 +303,9 @@ class ConversationalSTT:
                 if max_amp > 1e-4:
                     audio_data = (audio_data / max_amp) * 0.92
 
-                # Transcribe with Whisper large-v3-turbo
-                # Auto-detect language with Hinglish/English bias prompt
-                segments, info = self.model.transcribe(
-                    audio_data,
-                    beam_size=1,
-                    best_of=1,
-                    temperature=0.0,
-                    condition_on_previous_text=False,
-                    initial_prompt=LANGUAGE_PROMPT,
-                    without_timestamps=True,
-                    vad_filter=False,
-                    compression_ratio_threshold=2.4,
-                    no_speech_threshold=0.6,
-                    log_prob_threshold=-1.0,
-                    repetition_penalty=1.15,
-                )
-
-                text = " ".join(seg.text.strip() for seg in segments).strip()
+                text = self._transcribe(audio_data)
+                if re.search("[\u0600-\u06ff]", text):  # short Hindi sentences sometimes come out as Urdu
+                    text = self._transcribe(audio_data, language="hi", multilingual=False)
 
                 # Clean repetitive looping phrases (e.g. 'the, the, the, the')
                 if text:
@@ -329,17 +326,26 @@ class ConversationalSTT:
                     text = " ".join(cleaned_words).strip()
 
                 if text and len(text) > 1:
-                    tracker.step_transcription_complete(text)
                     with self.state_lock:
                         self.state = self.STATE_PROCESSING
                     self.on_heard(text)
                 else:
                     # Empty or noise hallucination: unlock and resume listening cleanly
                     self.resume_listening()
-            except Exception:
-                pass
+            except Exception as e:
+                self.on_problem(f"I could not understand that ({e}). Please say it again.")
+                self.resume_listening()
             finally:
                 self.transcribe_queue.task_done()
+
+    def _report_level(self, level: float):
+        """Silence is reported once, when the microphone stops listening."""
+        if level or self._level:
+            try:
+                self.on_level(level)
+            except Exception:
+                pass  # the picture may fail, the microphone goes on
+        self._level = level
 
     def _process_audio_loop(self):
         """VAD and pause segmentation loop."""
@@ -356,6 +362,8 @@ class ConversationalSTT:
             try:
                 chunk = self.audio_queue.get(timeout=0.05)
             except queue.Empty:
+                if self.muted:
+                    self._report_level(0.0)
                 continue
 
             audio_flat = chunk.flatten().astype(np.float32)
@@ -365,17 +373,20 @@ class ConversationalSTT:
                 is_muted = self.muted
 
             if current_state == self.STATE_SLEEPING or is_muted:
+                self._report_level(0.0)
                 continue
 
             # RMS Energy Gate
             rms_energy = float(np.sqrt(np.mean(audio_flat ** 2)))
-            has_energy = rms_energy >= RMS_ENERGY_THRESHOLD
+            has_energy = rms_energy >= MIC_RMS_THRESHOLD
+            self._report_level(loudness(audio_flat, MIC_FULL_VOLUME) if has_energy else 0.0)
 
             # Silero VAD
-            speech_prob = float(self.vad_model(audio_flat)[0])
+            # The detector writes into its input, so it gets its own copy.
+            speech_prob = float(self.vad_model(audio_flat.copy())[0])
 
-            is_speech_onset = has_energy and (speech_prob >= SPEECH_START_THRESHOLD)
-            is_speech_active = has_energy and (speech_prob >= SPEECH_CONT_THRESHOLD)
+            is_speech_onset = has_energy and (speech_prob >= VAD_SPEECH_START)
+            is_speech_active = has_energy and (speech_prob >= VAD_SPEECH_CONT)
 
             with self.state_lock:
                 # If currently transcribing or playing back voice, ignore incoming audio chunks completely
@@ -392,16 +403,15 @@ class ConversationalSTT:
                         self.idle_silence_time = 0.0
                         self.blank_pause_count = 0
                     else:
-                        if not self.deep_listening:
-                            self.idle_silence_time += chunk_sec
-                            if self.idle_silence_time >= BLANK_PAUSE_SEC:
-                                self.idle_silence_time = 0.0
-                                self.blank_pause_count += 1
+                        self.idle_silence_time += chunk_sec
+                        if self.idle_silence_time >= BLANK_PAUSE_SEC:
+                            self.idle_silence_time = 0.0
+                            self.blank_pause_count += 1
 
-                                if self.blank_pause_count >= MAX_BLANK_PAUSES:
-                                    self.state = self.STATE_SLEEPING
-                                    self.pre_roll.clear()
-                                    self.on_sleep()
+                            if self.blank_pause_count >= MAX_BLANK_PAUSES:
+                                self.state = self.STATE_SLEEPING
+                                self.pre_roll.clear()
+                                self.on_sleep()
 
                 elif self.state == self.STATE_SPEAKING:
                     self.speech_chunks.append(audio_flat)
@@ -411,8 +421,7 @@ class ConversationalSTT:
                     else:
                         self.post_speech_silence += chunk_sec
 
-                        pause_limit = DEEP_LISTEN_PAUSE_SEC if self.deep_listening else TURN_PAUSE_SEC
-                        if self.post_speech_silence >= pause_limit:
+                        if self.post_speech_silence >= TURN_PAUSE_SEC:
                             trailing_chunks = int(self.post_speech_silence / chunk_sec)
                             keep_padding = 2
                             trim_count = max(0, trailing_chunks - keep_padding)
@@ -435,12 +444,11 @@ class ConversationalSTT:
                                 # Lock pipeline into TRANSCRIBING: mic is muted and cannot start another turn!
                                 self.state = self.STATE_TRANSCRIBING
                                 self.muted = True
-                                tracker.new_turn()
-                                tracker.step_audio_captured(full_speech.tobytes(), speech_duration)
                                 self.transcribe_queue.put(full_speech)
                             else:
                                 self.state = self.STATE_LISTENING
                                 self.on_listening()
+        self._report_level(0.0)
 
     def start(self):
         """Starts the speech capture and processing loop."""
@@ -448,27 +456,46 @@ class ConversationalSTT:
         self._start_keyboard_listener()
         self.on_listening()
 
-        tx_thread = threading.Thread(target=self._transcription_worker, daemon=True)
+        tx_thread = threading.Thread(target=self._keep_running, args=(self._transcription_worker,), daemon=True)
         tx_thread.start()
 
-        processing_thread = threading.Thread(target=self._process_audio_loop, daemon=True)
+        processing_thread = threading.Thread(target=self._keep_running, args=(self._process_audio_loop,), daemon=True)
         processing_thread.start()
 
         try:
-            self._input_stream = sd.InputStream(
-                samplerate=SAMPLE_RATE,
-                channels=1,
-                dtype="float32",
-                blocksize=CHUNK_SIZE,
-                callback=self._audio_callback,
-            )
-            with self._input_stream:
-                while self.running:
-                    time.sleep(0.1)
+            self._use_microphone()
         except (KeyboardInterrupt, SystemExit):
             pass
         finally:
             self.stop()
+
+    def _use_microphone(self):
+        """Listen until stop(). A microphone that disappears is used again when it is back."""
+        first, reported = True, False
+        while self.running:
+            opened = self._last_block = time.monotonic()
+            try:
+                self._input_stream = sd.InputStream(
+                    samplerate=SAMPLE_RATE,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=CHUNK_SIZE,
+                    callback=self._audio_callback,
+                )
+                with self._input_stream:
+                    while self.running and time.monotonic() - self._last_block < LOST_AFTER_SEC:
+                        time.sleep(0.1)
+            except sd.PortAudioError:
+                if first:
+                    raise
+            first = False
+            if self._last_block > opened:  # it worked for a while
+                reported = False
+            if self.running:
+                if not reported:
+                    self.on_problem("The microphone is gone. I will listen again when it is back.")
+                    reported = True
+                time.sleep(LOST_AFTER_SEC / 2)
 
     def stop(self):
         """Stops the speech pipeline cleanly without atexit errors."""

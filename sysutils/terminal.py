@@ -1,7 +1,7 @@
 """
 System Terminal & Output Utilities for Markus
 =============================================
-Provides safe UTF-8 terminal printing and console banner display.
+Provides safe UTF-8 terminal printing for consoles.
 """
 
 import sys
@@ -22,16 +22,3 @@ def safe_print(text: str, end: str = "\n", flush: bool = True):
             # Fallback for unencodable characters
             clean_ascii = text.encode("ascii", errors="replace").decode("ascii")
             print(clean_ascii, end=end, flush=True)
-
-
-def print_banner():
-    """Display the Markus assistant startup banner."""
-    print("=" * 60)
-    print("          MARKUS CONVERSATIONAL AI PIPELINE           ")
-    print("=" * 60)
-    print(" [1] Voice (TTS) : Expressive Multilingual Neural Voice")
-    print(" [2] Brain (LLM) : Qwen-2.5-1.5B-Instruct GGUF (llama.cpp)")
-    print(" [3] Memory (RAG): Persistent Local Text Knowledge Base")
-    print(" [4] Ear (STT)   : OpenAI Whisper large-v3-turbo (CUDA)")
-    print("=" * 60)
-    print("All systems initialized. Voice pipeline online.\n")
